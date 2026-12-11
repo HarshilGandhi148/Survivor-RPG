@@ -45,7 +45,7 @@ public class Main {
     private static void createGUI() {
         SwingUtilities.invokeLater(() -> {
             // Initialize JFrame
-            JFrame frame = new JFrame("Sprite Example");
+            JFrame frame = new JFrame("Survivor RPG");
 
             // Initialize GamePanel to be a dark green
             GamePanel panel = new GamePanel(Color.decode("#2f7a30"));

@@ -17,14 +17,23 @@ import java.util.Set;
  */
 
 class GamePanel extends JPanel {
+
+    /**
+     * Enum representing the game states.
+     */
+    private enum GameState { TITLE, PLAYING }
+
     // A list that contains the sprites to be animated
     private final ArrayList<Sprite> sprites;
     // A set that tracks which keys are currently held down
     private final Set<Integer> keysDown;
+    // Current game state
+    private GameState state;
 
     public GamePanel(Color color) {
         sprites = new ArrayList<>();
         keysDown = new HashSet<>();
+        state = GameState.TITLE;
         setFocusable(true);
         setBackground(color);
 
@@ -43,8 +52,17 @@ class GamePanel extends JPanel {
 
         // Sets a basic timer that updates sprites and calls repaint on a set interval (~60 FPS)
         new Timer(16, e -> {
-            for (Sprite s : sprites) {
-                s.update(getWidth(), getHeight(), keysDown);
+            if (state == GameState.TITLE) {
+                // Check for Enter or Space to start the game
+                if (keysDown.contains(KeyEvent.VK_ENTER) || keysDown.contains(KeyEvent.VK_SPACE)) {
+                    state = GameState.PLAYING;
+                    keysDown.clear();
+                }
+            } else {
+                // PLAYING state: update all sprites
+                for (Sprite s : sprites) {
+                    s.update(getWidth(), getHeight(), keysDown);
+                }
             }
             repaint();
         }).start();
@@ -55,14 +73,67 @@ class GamePanel extends JPanel {
         this.sprites.add(s);
     }
 
-    // Method that loops through all sprites and draws them every time repaint is called by the timer
+    // Method that draws based on current game state
     protected void paintComponent(Graphics g) {
         // This super call is required!
         super.paintComponent(g);
-        // Loop through sprites and call draw on each
-        for (Sprite s : sprites) {
-            s.draw((Graphics2D) g, s.getX(), s.getY(), getWidth(), getHeight());
+        Graphics2D g2d = (Graphics2D) g;
+
+        if (state == GameState.TITLE) {
+            drawTitleScreen(g2d, getWidth(), getHeight());
+        } else {
+            // PLAYING state: loop through sprites and call draw on each
+            for (Sprite s : sprites) {
+                s.draw(g2d, s.getX(), s.getY(), getWidth(), getHeight());
+            }
         }
+    }
+
+    /**
+     * Draws the title screen with the game name, goal, controls, and start prompt.
+     */
+    private void drawTitleScreen(Graphics2D g, int width, int height) {
+        // Dark navy background
+        g.setColor(new Color(0x1a, 0x1a, 0x2e));
+        g.fillRect(0, 0, width, height);
+
+        int centerX = width / 2;
+
+        // Title: "Survivor RPG"
+        g.setColor(Color.WHITE);
+        g.setFont(new Font("Arial", Font.BOLD, 48));
+        FontMetrics fm = g.getFontMetrics();
+        int y = height / 2 - 100;
+        drawCentered(g, "Survivor RPG", centerX, y, fm);
+
+        // Goal
+        g.setColor(new Color(0x66, 0xff, 0x66));
+        g.setFont(new Font("Arial", Font.PLAIN, 18));
+        fm = g.getFontMetrics();
+        y += 50;
+        drawCentered(g, "Goal: Survive the maze and avoid the walls!", centerX, y, fm);
+
+        // Controls
+        g.setColor(new Color(0x66, 0xcc, 0xff));
+        g.setFont(new Font("Arial", Font.PLAIN, 18));
+        fm = g.getFontMetrics();
+        y += 40;
+        drawCentered(g, "Controls: Arrow Keys to Move", centerX, y, fm);
+
+        // Start prompt
+        g.setColor(new Color(0xcc, 0xcc, 0xcc));
+        g.setFont(new Font("Arial", Font.BOLD, 22));
+        fm = g.getFontMetrics();
+        y += 60;
+        drawCentered(g, "Press Enter to Start", centerX, y, fm);
+    }
+
+    /**
+     * Helper to draw a centered string at a given baseline y.
+     */
+    private void drawCentered(Graphics2D g, String text, int centerX, int y, FontMetrics fm) {
+        int textWidth = fm.stringWidth(text);
+        g.drawString(text, centerX - textWidth / 2, y);
     }
 
 }
