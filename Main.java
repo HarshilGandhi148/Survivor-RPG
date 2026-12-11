@@ -12,9 +12,28 @@ import java.awt.*;
 
 public class Main {
 
+    // Level layout: 1 = wall, 0 = open
+    // 20 columns x 15 rows (800px / 40 = 20, 600px / 40 = 15)
+    private static final int[][] LEVEL = {
+        {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}, // row 0  - top border
+        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}, // row 1
+        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}, // row 2
+        {1,0,0,1,1,1,1,0,0,0,0,1,1,1,0,0,0,0,0,1}, // row 3  - some inner walls
+        {1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,1}, // row 4
+        {1,0,0,1,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,1}, // row 5
+        {1,0,0,1,1,1,1,0,0,0,0,1,1,1,0,0,0,0,0,1}, // row 6  - box structures
+        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}, // row 7  - player starts here
+        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}, // row 8
+        {1,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,0,0,1}, // row 9  - horizontal wall
+        {1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,1}, // row 10
+        {1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,1}, // row 11
+        {1,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,0,0,1}, // row 12
+        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}, // row 13
+        {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}, // row 14 - bottom border
+    };
+
     // Main method for the program
     public static void main(String[] args) {
-        // Run the GUI
         createGUI();
     }
 
@@ -31,8 +50,15 @@ public class Main {
             // Initialize GamePanel to be a dark green
             GamePanel panel = new GamePanel(Color.decode("#2f7a30"));
 
-            // Create a 40x40 white player square, starting near the center of the 800x600 frame
-            panel.addSprite(new PlayerSprite(380, 280, 40, 5, Color.WHITE));
+            // Create the tile grid from the level layout
+            TileGrid tileGrid = new TileGrid(LEVEL);
+
+            // Add walls (drawn first, behind the player)
+            panel.addSprite(new WallSprite(tileGrid, Color.decode("#8B4513")));
+
+            // Create a 40x40 white player square, starting near the center
+            // Player at pixel (380, 280) = grid cell (9, 7) which is open
+            panel.addSprite(new PlayerSprite(380, 280, 40, 5, Color.WHITE, tileGrid));
 
             // Set up the frame parameters and make visible
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);

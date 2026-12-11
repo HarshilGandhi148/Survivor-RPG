@@ -5,7 +5,8 @@ import java.util.Set;
 
 /**
  * PlayerSprite class
- * A square sprite that moves with the arrow keys and stays within the frame.
+ * A square sprite that moves with the arrow keys, collides with walls
+ * from a TileGrid, and stays within the frame.
  *
  * @author Harshil Gandhi + Zoo Code
  * @version December 11, 2026
@@ -17,13 +18,15 @@ public class PlayerSprite implements Sprite {
     private final int size;
     private final int speed;
     private final Color color;
+    private final TileGrid tileGrid;
 
-    public PlayerSprite(double x, double y, int size, int speed, Color color) {
+    public PlayerSprite(double x, double y, int size, int speed, Color color, TileGrid tileGrid) {
         this.x = x;
         this.y = y;
         this.size = size;
         this.speed = speed;
         this.color = color;
+        this.tileGrid = tileGrid;
     }
 
     @Override
@@ -42,23 +45,39 @@ public class PlayerSprite implements Sprite {
         return y;
     }
 
-    // Moves the square based on the currently held arrow keys, clamped to the frame
+    /**
+     * Moves the square based on held arrow keys.
+     * Uses axis-separated collision: try moving X, revert if blocked;
+     * try moving Y, revert if blocked. This gives natural wall-sliding.
+     */
     @Override
     public void update(int frameW, int frameH, Set<Integer> keysDown) {
+        // --- Horizontal movement ---
+        double newX = x;
         if (keysDown.contains(KeyEvent.VK_LEFT)) {
-            x -= speed;
+            newX -= speed;
         }
         if (keysDown.contains(KeyEvent.VK_RIGHT)) {
-            x += speed;
+            newX += speed;
         }
+        // Clamp to frame and check wall collision on X axis
+        newX = Math.max(0, Math.min(frameW - size, newX));
+        if (!tileGrid.collides(newX, y, size, size)) {
+            x = newX;
+        }
+
+        // --- Vertical movement ---
+        double newY = y;
         if (keysDown.contains(KeyEvent.VK_UP)) {
-            y -= speed;
+            newY -= speed;
         }
         if (keysDown.contains(KeyEvent.VK_DOWN)) {
-            y += speed;
+            newY += speed;
         }
-        // Keep the square inside the frame
-        x = Math.max(0, Math.min(frameW - size, x));
-        y = Math.max(0, Math.min(frameH - size, y));
+        // Clamp to frame and check wall collision on Y axis
+        newY = Math.max(0, Math.min(frameH - size, newY));
+        if (!tileGrid.collides(x, newY, size, size)) {
+            y = newY;
+        }
     }
 }
