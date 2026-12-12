@@ -97,35 +97,78 @@ public class PlayerSprite implements Sprite {
      * Moves the square based on held arrow keys.
      * Uses axis-separated collision: try moving X, revert if blocked;
      * try moving Y, revert if blocked. This gives natural wall-sliding.
+     *
+     * Corner assist: the player is exactly one tile wide, so entering a
+     * one-tile corridor would otherwise need pixel-perfect alignment. When a
+     * move is blocked but an opening exists at the nearest tile-aligned
+     * position, the player is nudged sideways toward that opening.
      */
     @Override
     public void update(int frameW, int frameH, Set<Integer> keysDown) {
-        // --- Horizontal movement ---
-        double newX = x;
+        int dx = 0;
+        int dy = 0;
         if (keysDown.contains(KeyEvent.VK_LEFT)) {
-            newX -= speed;
+            dx -= speed;
         }
         if (keysDown.contains(KeyEvent.VK_RIGHT)) {
-            newX += speed;
+            dx += speed;
         }
-        // Clamp to frame and check wall collision on X axis
-        newX = Math.max(0, Math.min(frameW - size, newX));
-        if (!tileGrid.collides(newX, y, size, size)) {
-            x = newX;
+        if (keysDown.contains(KeyEvent.VK_UP)) {
+            dy -= speed;
+        }
+        if (keysDown.contains(KeyEvent.VK_DOWN)) {
+            dy += speed;
+        }
+
+        // --- Horizontal movement ---
+        if (dx != 0) {
+            double newX = clamp(x + dx, frameW - size);
+            if (!tileGrid.collides(newX, y, size, size)) {
+                x = newX;
+            } else if (dy == 0) {
+                // Blocked: slide vertically toward the nearest aligned row if it has an opening
+                double alignedY = nearestAligned(y);
+                if (alignedY != y && !tileGrid.collides(newX, alignedY, size, size)) {
+                    double nudgedY = stepToward(y, alignedY);
+                    if (!tileGrid.collides(x, nudgedY, size, size)) {
+                        y = nudgedY;
+                    }
+                }
+            }
         }
 
         // --- Vertical movement ---
-        double newY = y;
-        if (keysDown.contains(KeyEvent.VK_UP)) {
-            newY -= speed;
+        if (dy != 0) {
+            double newY = clamp(y + dy, frameH - size);
+            if (!tileGrid.collides(x, newY, size, size)) {
+                y = newY;
+            } else if (dx == 0) {
+                // Blocked: slide horizontally toward the nearest aligned column if it has an opening
+                double alignedX = nearestAligned(x);
+                if (alignedX != x && !tileGrid.collides(alignedX, newY, size, size)) {
+                    double nudgedX = stepToward(x, alignedX);
+                    if (!tileGrid.collides(nudgedX, y, size, size)) {
+                        x = nudgedX;
+                    }
+                }
+            }
         }
-        if (keysDown.contains(KeyEvent.VK_DOWN)) {
-            newY += speed;
-        }
-        // Clamp to frame and check wall collision on Y axis
-        newY = Math.max(0, Math.min(frameH - size, newY));
-        if (!tileGrid.collides(x, newY, size, size)) {
-            y = newY;
-        }
+    }
+
+    // Clamps a coordinate to [0, max]
+    private static double clamp(double v, double max) {
+        return Math.max(0, Math.min(max, v));
+    }
+
+    // Returns the tile-aligned coordinate closest to v
+    private double nearestAligned(double v) {
+        int tile = tileGrid.getTileSize();
+        return Math.round(v / tile) * (double) tile;
+    }
+
+    // Moves from 'from' toward 'to' by at most one speed step
+    private double stepToward(double from, double to) {
+        double diff = to - from;
+        return from + Math.signum(diff) * Math.min(speed, Math.abs(diff));
     }
 }

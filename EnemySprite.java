@@ -24,6 +24,7 @@ public class EnemySprite implements Sprite {
     private final Color outlineColor;
     private final TileGrid tileGrid;
     private final Sprite target;
+    private int stunFrames; // frames left frozen after hitting the player
 
     public EnemySprite(double x, double y, int size, int speed, TileGrid tileGrid, Sprite target) {
         this.x = x;
@@ -44,11 +45,29 @@ public class EnemySprite implements Sprite {
         return framesAlive >= MAX_LIFETIME;
     }
 
+    /**
+     * Freezes this enemy in place for the given number of frames.
+     * Called after it hits the player so the player has time to escape.
+     *
+     * @param frames how long to stay frozen
+     */
+    public void stun(int frames) {
+        stunFrames = frames;
+    }
+
+    /**
+     * Returns true while this enemy is frozen (it cannot move or deal damage).
+     */
+    public boolean isStunned() {
+        return stunFrames > 0;
+    }
+
     @Override
     public void draw(Graphics2D g, double x, double y, int frameW, int frameH) {
-        g.setColor(color);
+        // Stunned enemies are drawn faded so the player can tell they're harmless
+        g.setColor(isStunned() ? new Color(255, 0, 0, 90) : color);
         g.fillRect((int) this.x, (int) this.y, size, size);
-        g.setColor(outlineColor);
+        g.setColor(isStunned() ? new Color(0x8B, 0, 0, 90) : outlineColor);
         g.drawRect((int) this.x, (int) this.y, size - 1, size - 1);
     }
 
@@ -70,14 +89,21 @@ public class EnemySprite implements Sprite {
     public void update(int frameW, int frameH, Set<Integer> keysDown) {
         framesAlive++;
 
+        // Frozen after hitting the player: don't move
+        if (stunFrames > 0) {
+            stunFrames--;
+            return;
+        }
+
         double targetX = target.getX();
         double targetY = target.getY();
 
         double gapX = targetX - x;
         double gapY = targetY - y;
 
-        double stepX = (gapX > 0) ? speed : (gapX < 0) ? -speed : 0;
-        double stepY = (gapY > 0) ? speed : (gapY < 0) ? -speed : 0;
+        // Step at most 'speed', but never overshoot the target (prevents jitter)
+        double stepX = Math.signum(gapX) * Math.min(speed, Math.abs(gapX));
+        double stepY = Math.signum(gapY) * Math.min(speed, Math.abs(gapY));
 
         boolean xFirst = Math.abs(gapX) >= Math.abs(gapY);
         boolean moved = false;

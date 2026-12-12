@@ -22,7 +22,7 @@ class GamePanel extends JPanel {
     /**
      * Enum representing the game states.
      */
-    private enum GameState { TITLE, PLAYING, GAME_OVER }
+    private enum GameState { TITLE, PLAYING, GAME_OVER, YOU_WON }
 
     // A list that contains the sprites to be animated
     private final ArrayList<Sprite> sprites;
@@ -42,21 +42,34 @@ class GamePanel extends JPanel {
     private final Random random = new Random();
     // Tracks how many coins the player has collected
     private int coinsCollected;
+    // Total number of coins in the level (for win condition)
+    private int totalCoins;
+    // Current level index (0-based)
+    private int currentLevel = 0;
+    // Current level's configuration (difficulty, layout, spawn positions)
+    private LevelConfig levelConfig;
+    // Reference to the exit portal for level-completion checks
+    private ExitSprite exit;
 
-    private static final int SPAWN_INTERVAL = 300; // frames between enemy spawns (~5s at 60fps)
+    // Play-field dimensions. The window is taller by HEADER so the HUD
+    // occupies a reserved strip and never overlaps the map.
+    private static final int MAP_W = 800;
+    private static final int MAP_H = 600;
+    private static final int HEADER = 60;
+
     private static final int ENEMY_SIZE = 20;
-    private static final int ENEMY_SPEED = 4;
-
-    private static final int HAZARD_SPAWN_INTERVAL = 450; // frames between hazard spawns (~7.5s at 60fps)
     private static final int HAZARD_SIZE = 24;
     private static final int SPIKE_SIZE = 10;
     private static final int SPIKE_SPEED = 5;
     private static final int MIN_SPAWN_DIST = 120; // min pixel distance from player when spawning a hazard
-    private static final int DAMAGE_TICK_INTERVAL = 20; // frames between damage ticks (~0.33s)
-    private static final int DAMAGE_PER_TICK = 10;     // HP lost per tick
+    private static final int MIN_ENEMY_SPAWN_DIST = 200; // min pixel distance from player when spawning an enemy
+    private static final int ENEMY_HIT_DAMAGE = 10;    // HP lost when an enemy touches the player
+    private static final int ENEMY_STUN_FRAMES = 60;   // enemy freezes for ~1s after a hit
+    private static final int HIT_COOLDOWN_FRAMES = 45; // ~0.75s where the player can't be hit by enemies
     private static final int SPIKE_DAMAGE = 15;        // fixed damage dealt by a single spike hit
     private int hazardSpawnCounter;
-    private int damageTickCounter; // counts frames of enemy contact; resets on tick
+    private int hitCooldown; // frames left before enemies can hit the player again
+    private boolean firstEnemySpawned;
 
     public GamePanel(Color color) {
         sprites = new ArrayList<>();
@@ -83,14 +96,14 @@ class GamePanel extends JPanel {
             if (state == GameState.TITLE) {
                 // Check for Enter or Space to start the game
                 if (keysDown.contains(KeyEvent.VK_ENTER) || keysDown.contains(KeyEvent.VK_SPACE)) {
-                    resetGame();
+                    loadLevel(0);
                     state = GameState.PLAYING;
                     keysDown.clear();
                 }
             } else if (state == GameState.PLAYING) {
                 // Update all sprites
                 for (Sprite s : sprites) {
-                    s.update(getWidth(), getHeight(), keysDown);
+                    s.update(MAP_W, MAP_H, keysDown);
                 }
 
                 // Remove expired enemies (iterate in reverse to avoid index issues)
@@ -120,25 +133,25 @@ class GamePanel extends JPanel {
                     }
                 }
 
-                // Check enemy ↔ player overlap and apply tick-based damage
+                // Check enemy ↔ player overlap. An enemy that touches the player
+                // deals one hit, then is stunned (frozen) so the player can escape.
+                // After any hit, the player briefly can't be hit again so
+                // stacked enemies don't all land at once.
                 int pSize = player.getSize();
-                boolean enemyTouching = false;
-                for (Sprite s : sprites) {
-                    if (s instanceof EnemySprite && overlaps(
-                            player.getX(), player.getY(), pSize,
-                            s.getX(), s.getY(), ENEMY_SIZE)) {
-                        enemyTouching = true;
-                        break;
-                    }
+                if (hitCooldown > 0) {
+                    hitCooldown--;
                 }
-                if (enemyTouching) {
-                    damageTickCounter++;
-                    if (damageTickCounter >= DAMAGE_TICK_INTERVAL) {
-                        damageTickCounter = 0;
-                        player.damage(DAMAGE_PER_TICK);
+                for (Sprite s : sprites) {
+                    if (s instanceof EnemySprite) {
+                        EnemySprite enemy = (EnemySprite) s;
+                        if (hitCooldown == 0 && !enemy.isStunned() && overlaps(
+                                player.getX(), player.getY(), pSize,
+                                enemy.getX(), enemy.getY(), ENEMY_SIZE)) {
+                            player.damage(ENEMY_HIT_DAMAGE);
+                            enemy.stun(ENEMY_STUN_FRAMES);
+                            hitCooldown = HIT_COOLDOWN_FRAMES;
+                        }
                     }
-                } else {
-                    damageTickCounter = 0;
                 }
 
                 // Check spike ↔ player overlap: deal a fixed amount of damage once per spike,
@@ -164,24 +177,38 @@ class GamePanel extends JPanel {
                     }
                 }
 
-                // Remove collected coins
-                for (int i = sprites.size() - 1; i >= 0; i--) {
-                    Sprite s = sprites.get(i);
-                    if (s instanceof CoinSprite && ((CoinSprite) s).isCollected()) {
-                        sprites.remove(i);
+                // Activate the exit once all coins are collected
+                if (exit != null && !exit.isActive()
+                        && coinsCollected >= totalCoins && totalCoins > 0) {
+                    exit.activate();
+                }
+
+                // Level complete: all coins collected AND player reaches the active exit
+                if (exit != null && exit.isActive()
+                        && overlaps(player.getX(), player.getY(), pSize,
+                                    exit.getX(), exit.getY(), exit.getSize())) {
+                    if (currentLevel + 1 < Levels.COUNT) {
+                        loadLevel(currentLevel + 1);
+                    } else {
+                        state = GameState.YOU_WON;
+                        keysDown.clear();
                     }
                 }
 
                 // Periodically spawn a new enemy
                 spawnCounter++;
-                if (spawnCounter >= SPAWN_INTERVAL && tileGrid != null) {
+                int currentInterval = firstEnemySpawned
+                        ? levelConfig.getEnemySpawnInterval()
+                        : levelConfig.getFirstEnemyDelay();
+                if (spawnCounter >= currentInterval && tileGrid != null) {
                     spawnCounter = 0;
                     spawnEnemy();
+                    firstEnemySpawned = true;
                 }
 
                 // Periodically spawn a new hazard
                 hazardSpawnCounter++;
-                if (hazardSpawnCounter >= HAZARD_SPAWN_INTERVAL && tileGrid != null) {
+                if (hazardSpawnCounter >= levelConfig.getHazardSpawnInterval() && tileGrid != null) {
                     hazardSpawnCounter = 0;
                     spawnHazard();
                 }
@@ -191,7 +218,7 @@ class GamePanel extends JPanel {
                     state = GameState.GAME_OVER;
                     keysDown.clear();
                 }
-            } else if (state == GameState.GAME_OVER) {
+            } else if (state == GameState.GAME_OVER || state == GameState.YOU_WON) {
                 // Check for Enter or Space to return to title
                 if (keysDown.contains(KeyEvent.VK_ENTER) || keysDown.contains(KeyEvent.VK_SPACE)) {
                     state = GameState.TITLE;
@@ -208,47 +235,57 @@ class GamePanel extends JPanel {
     }
 
     /**
-     * Sets the game context needed for enemy spawning.
-     * Must be called after the player sprite is created.
+     * Loads the given level (0-based index), rebuilding the tile grid,
+     * walls, player, coins, and exit portal. Resets all dynamic game
+     * state so each level starts fresh with full player health.
      *
-     * @param grid   the tile grid for wall collision checks
-     * @param player the player sprite that enemies will chase
+     * @param levelIndex 0, 1, or 2
      */
-    public void setGameContext(TileGrid grid, Sprite player) {
-        this.tileGrid = grid;
-        this.playerTarget = player;
-        this.player = (PlayerSprite) player;
-    }
+    public void loadLevel(int levelIndex) {
+        this.currentLevel = levelIndex;
+        this.levelConfig = Levels.get(levelIndex);
 
-    /**
-     * Resets all dynamic game state so the game can be restarted.
-     * Clears spawned enemies/hazards/spikes, resets counters,
-     * restores health, and un-collects any remaining coins.
-     */
-    private void resetGame() {
-        // Remove all dynamic sprites (enemies, spikes, hazards)
-        ArrayList<Sprite> toRemove = new ArrayList<>();
-        for (Sprite s : sprites) {
-            if (s instanceof EnemySprite || s instanceof SpikeSprite || s instanceof HazardSprite) {
-                toRemove.add(s);
-            }
+        // Rebuild the tile grid from the new layout
+        this.tileGrid = new TileGrid(levelConfig.getLayout());
+        int tileSize = tileGrid.getTileSize();
+
+        // Clear all sprites and rebuild the static + player + coin + exit set
+        sprites.clear();
+
+        // Walls first (drawn behind everything)
+        sprites.add(new WallSprite(tileGrid, new Color(0x2a, 0x2a, 0x4a)));
+
+        // Player at the configured start cell, full health
+        int[] start = levelConfig.getPlayerStart();
+        PlayerSprite p = new PlayerSprite(
+            start[0] * tileSize, start[1] * tileSize, tileSize, 5, Color.WHITE, tileGrid);
+        this.player = p;
+        this.playerTarget = p;
+        p.resetHealth();
+        sprites.add(p);
+
+        // Coins spread across the map
+        int coinSize = 16;
+        int coinOffset = (tileSize - coinSize) / 2;
+        for (int[] cell : levelConfig.getCoinCells()) {
+            int px = cell[0] * tileSize + coinOffset;
+            int py = cell[1] * tileSize + coinOffset;
+            sprites.add(new CoinSprite(px, py, coinSize));
         }
-        sprites.removeAll(toRemove);
-
-        // Reset player
-        player.resetHealth();
+        totalCoins = levelConfig.getCoinCells().length;
         coinsCollected = 0;
+
+        // Exit portal on the edge (locked until all coins are collected)
+        int[] ex = levelConfig.getExitCell();
+        ExitSprite e = new ExitSprite(ex[0] * tileSize, ex[1] * tileSize, tileSize);
+        this.exit = e;
+        sprites.add(e);
+
+        // Reset all dynamic counters
         spawnCounter = 0;
         hazardSpawnCounter = 0;
-        damageTickCounter = 0;
-
-        // Uncollect any coins still in the list (shouldn't happen since we remove them,
-        // but safe to do in case of re-entry)
-        for (Sprite s : sprites) {
-            if (s instanceof CoinSprite) {
-                ((CoinSprite) s).uncollect();
-            }
-        }
+        hitCooldown = 0;
+        firstEnemySpawned = false;
     }
 
     /**
@@ -289,6 +326,9 @@ class GamePanel extends JPanel {
             if (!tileGrid.isWall(cols - 2, r)) candidates.add(new int[]{cols - 2, r});
         }
 
+        // Don't spawn enemies right on top of the player (coins sit on border cells)
+        candidates.removeIf(c -> distToPlayerCenter(c[0], c[1]) < MIN_ENEMY_SPAWN_DIST);
+
         if (candidates.isEmpty()) return;
 
         int[] cell = candidates.get(random.nextInt(candidates.size()));
@@ -299,7 +339,7 @@ class GamePanel extends JPanel {
         int px = cell[0] * tileSize + offset + jitterX;
         int py = cell[1] * tileSize + offset + jitterY;
 
-        EnemySprite enemy = new EnemySprite(px, py, ENEMY_SIZE, ENEMY_SPEED, tileGrid, playerTarget);
+        EnemySprite enemy = new EnemySprite(px, py, ENEMY_SIZE, levelConfig.getEnemySpeed(), tileGrid, playerTarget);
         sprites.add(enemy);
     }
 
@@ -316,12 +356,7 @@ class GamePanel extends JPanel {
         for (int r = 2; r < rows - 2; r++) {
             for (int c = 2; c < cols - 2; c++) {
                 if (tileGrid.isWall(c, r)) continue;
-                // Center of this cell
-                double cellX = c * tileSize + tileSize / 2.0;
-                double cellY = r * tileSize + tileSize / 2.0;
-                double dx = cellX - playerTarget.getX();
-                double dy = cellY - playerTarget.getY();
-                if (dx * dx + dy * dy < (double) MIN_SPAWN_DIST * MIN_SPAWN_DIST) continue;
+                if (distToPlayerCenter(c, r) < MIN_SPAWN_DIST) continue;
                 candidates.add(new int[]{c, r});
             }
         }
@@ -337,6 +372,20 @@ class GamePanel extends JPanel {
     }
 
     /**
+     * Returns the pixel distance from the center of grid cell (col, row)
+     * to the center of the player.
+     */
+    private double distToPlayerCenter(int col, int row) {
+        int tileSize = tileGrid.getTileSize();
+        double cellX = col * tileSize + tileSize / 2.0;
+        double cellY = row * tileSize + tileSize / 2.0;
+        double half = player.getSize() / 2.0;
+        double dx = cellX - (player.getX() + half);
+        double dy = cellY - (player.getY() + half);
+        return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    /**
      * Spawns 8 spikes flying outward from (cx, cy) in all cardinal and
      * diagonal directions at equal speed.
      */
@@ -347,8 +396,10 @@ class GamePanel extends JPanel {
             {0, -s}, {d, -d}, {s, 0}, {d, d},
             {0, s},  {-d, d}, {-s, 0}, {-d, -d}
         };
+        // SpikeSprite takes its top-left corner, so offset by half its size to center it
+        double half = SPIKE_SIZE / 2.0;
         for (double[] dir : dirs) {
-            sprites.add(new SpikeSprite(cx, cy, dir[0], dir[1], SPIKE_SIZE, tileGrid));
+            sprites.add(new SpikeSprite(cx - half, cy - half, dir[0], dir[1], SPIKE_SIZE, tileGrid));
         }
     }
 
@@ -358,21 +409,33 @@ class GamePanel extends JPanel {
         super.paintComponent(g);
         Graphics2D g2d = (Graphics2D) g;
 
+        int w = getWidth();
+        int h = getHeight();
         if (state == GameState.TITLE) {
-            drawTitleScreen(g2d, getWidth(), getHeight());
+            drawTitleScreen(g2d, w, h);
         } else if (state == GameState.PLAYING) {
-            // Draw all sprites
+            // Reserved header strip for the HUD (map is offset below it)
+            g2d.setColor(new Color(0x0a, 0x0a, 0x14));
+            g2d.fillRect(0, 0, w, HEADER);
+            g2d.setColor(new Color(0x33, 0x33, 0x55));
+            g2d.drawLine(0, HEADER, w, HEADER);
+
+            // Render the map in the original 800x600 space, shifted down
+            g2d.translate(0, HEADER);
+            drawMapBackground(g2d, MAP_W, MAP_H);
             for (Sprite s : sprites) {
-                s.draw(g2d, s.getX(), s.getY(), getWidth(), getHeight());
+                s.draw(g2d, s.getX(), s.getY(), MAP_W, MAP_H);
             }
-            // Draw HUD overlay
-            drawHUD(g2d, getWidth(), getHeight());
-        } else {
-            // GAME_OVER: still draw the world behind the overlay
-            for (Sprite s : sprites) {
-                s.draw(g2d, s.getX(), s.getY(), getWidth(), getHeight());
-            }
-            drawGameOverScreen(g2d, getWidth(), getHeight());
+            g2d.translate(0, -HEADER);
+
+            // HUD panels live in the header strip
+            drawHUD(g2d, w, HEADER);
+        } else if (state == GameState.GAME_OVER) {
+            // GAME_OVER: themed end screen (draws its own background)
+            drawGameOverScreen(g2d, w, h);
+        } else if (state == GameState.YOU_WON) {
+            // YOU_WON: themed end screen (draws its own background)
+            drawWinScreen(g2d, w, h);
         }
     }
 
@@ -380,35 +443,50 @@ class GamePanel extends JPanel {
      * Draws the title screen with the game name, goal, controls, and start prompt.
      */
     private void drawTitleScreen(Graphics2D g, int width, int height) {
-        // Dark navy background
-        g.setColor(new Color(0x1a, 0x1a, 0x2e));
-        g.fillRect(0, 0, width, height);
+        // Shared themed background
+        drawBackground(g, width, height);
 
         int centerX = width / 2;
+        int y = height / 2 - 140;
 
-        // Title: "Survivor RPG"
-        g.setColor(Color.WHITE);
-        g.setFont(new Font("Arial", Font.BOLD, 48));
+        // --- Title with drop shadow ---
+        g.setFont(new Font("Arial", Font.BOLD, 56));
         FontMetrics fm = g.getFontMetrics();
-        int y = height / 2 - 100;
-        drawCentered(g, "Survivor RPG", centerX, y, fm);
 
-        // Goal
+        // Shadow
+        g.setColor(new Color(0, 0, 0, 120));
+        drawCentered(g, "SURVIVOR RPG", centerX + 3, y + 3, fm);
+
+        // Main title (white)
+        g.setColor(Color.WHITE);
+        drawCentered(g, "SURVIVOR RPG", centerX, y, fm);
+
+        // --- Gold accent divider ---
+        int dividerY = y + 22;
+        drawGoldDivider(g, centerX, dividerY, 340);
+
+        // --- Decorative sprite row (player, enemy, coin, spike) ---
+        y = dividerY + 45;
+        drawSpriteIcons(g, centerX, y, 1.0);
+
+        // --- Goal ---
+        y += 40;
         g.setColor(new Color(0x66, 0xff, 0x66));
         g.setFont(new Font("Arial", Font.PLAIN, 18));
         fm = g.getFontMetrics();
-        y += 50;
-        drawCentered(g, "Goal: Survive the maze and avoid the walls!", centerX, y, fm);
+        drawCentered(g, "Goal: Collect all coins, then reach the exit portal!", centerX, y, fm);
 
-        // Controls
+        // --- Controls ---
         g.setColor(new Color(0x66, 0xcc, 0xff));
-        g.setFont(new Font("Arial", Font.PLAIN, 18));
+        g.setFont(new Font("Arial", Font.PLAIN, 16));
         fm = g.getFontMetrics();
-        y += 40;
+        y += 32;
         drawCentered(g, "Controls: Arrow Keys to Move", centerX, y, fm);
 
-        // Start prompt
-        g.setColor(new Color(0xcc, 0xcc, 0xcc));
+        // --- Pulsing start prompt ---
+        double pulse = 0.5 + 0.5 * Math.sin(System.currentTimeMillis() / 400.0);
+        int alpha = (int) (120 + 135 * pulse); // oscillates 120–255
+        g.setColor(new Color(0xdd, 0xdd, 0xdd, alpha));
         g.setFont(new Font("Arial", Font.BOLD, 22));
         fm = g.getFontMetrics();
         y += 60;
@@ -424,21 +502,164 @@ class GamePanel extends JPanel {
     }
 
     /**
+     * Draws the map background (gradient + tile grid, no border frame).
+     * Called in the translated coordinate space during PLAYING.
+     */
+    private void drawMapBackground(Graphics2D g, int width, int height) {
+        g.setPaint(new GradientPaint(
+            0, 0, new Color(0x0a, 0x0a, 0x14),
+            0, height, new Color(0x1a, 0x1a, 0x35)
+        ));
+        g.fillRect(0, 0, width, height);
+
+        // Subtle tile grid (40px)
+        g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.04f));
+        g.setColor(Color.WHITE);
+        for (int gx = 0; gx < width; gx += 40) {
+            g.drawLine(gx, 0, gx, height);
+        }
+        for (int gy = 0; gy < height; gy += 40) {
+            g.drawLine(0, gy, width, gy);
+        }
+        g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 1.0f));
+    }
+
+    /**
+     * Draws the themed dungeon background: a vertical night→navy gradient,
+     * a faint grid matching the tile size, and a double indigo border frame.
+     * Shared by every screen for visual consistency.
+     */
+    private void drawBackground(Graphics2D g, int width, int height) {
+        // Vertical gradient: deep night → dark navy
+        g.setPaint(new GradientPaint(
+            0, 0, new Color(0x0a, 0x0a, 0x14),
+            0, height, new Color(0x1a, 0x1a, 0x35)
+        ));
+        g.fillRect(0, 0, width, height);
+
+        // Subtle grid pattern (matches 40px tile size)
+        g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.04f));
+        g.setColor(Color.WHITE);
+        for (int gx = 0; gx < width; gx += 40) {
+            g.drawLine(gx, 0, gx, height);
+        }
+        for (int gy = 0; gy < height; gy += 40) {
+            g.drawLine(0, gy, width, gy);
+        }
+        g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 1.0f));
+
+        // Double indigo border frame
+        g.setColor(new Color(0x33, 0x33, 0x55));
+        g.drawRect(20, 20, width - 41, height - 41);
+        g.setColor(new Color(0x44, 0x44, 0x66));
+        g.drawRect(22, 22, width - 45, height - 45);
+    }
+
+    /**
+     * Draws a gold divider line that fades in from the edges and peaks in the
+     * center (two half-gradients: transparent → gold → transparent).
+     *
+     * @param width the total width of the divider in pixels
+     */
+    private void drawGoldDivider(Graphics2D g, int centerX, int y, int width) {
+        int halfW = width / 2;
+        int leftX = centerX - halfW;
+        int rightX = centerX;
+
+        // Left half: transparent → gold
+        g.setPaint(new GradientPaint(
+            leftX, y, new Color(255, 215, 0, 0),
+            rightX, y, new Color(255, 215, 0, 180)
+        ));
+        g.fillRect(leftX, y, halfW, 2);
+
+        // Right half: gold → transparent
+        g.setPaint(new GradientPaint(
+            rightX, y, new Color(255, 215, 0, 180),
+            rightX + halfW, y, new Color(255, 215, 0, 0)
+        ));
+        g.fillRect(rightX, y, halfW, 2);
+    }
+
+    /**
+     * Draws a decorative row of the four gameplay motifs (player, enemy, coin,
+     * spike) centered horizontally. Reused on the title and end screens.
+     *
+     * @param scale a multiplier for icon size (1 = default)
+     */
+    private void drawSpriteIcons(Graphics2D g, int centerX, int y, double scale) {
+        int spacing = (int) (50 * scale);
+        int startX = centerX - (spacing * 3) / 2;
+
+        // Player (white square)
+        int p = (int) (20 * scale);
+        g.setColor(Color.WHITE);
+        g.fillRect(startX - p / 2, y - p / 2, p, p);
+        g.setColor(new Color(0x88, 0x88, 0x88));
+        g.drawRect(startX - p / 2, y - p / 2, p - 1, p - 1);
+
+        // Enemy (red square)
+        int e = (int) (16 * scale);
+        g.setColor(new Color(0xE5, 0x39, 0x35));
+        g.fillRect(startX + spacing - e / 2, y - e / 2, e, e);
+        g.setColor(new Color(0x8B, 0x00, 0x00));
+        g.drawRect(startX + spacing - e / 2, y - e / 2, e - 1, e - 1);
+
+        // Coin (gold circle)
+        int c = (int) (18 * scale);
+        g.setColor(new Color(255, 215, 0));
+        g.fillOval(startX + spacing * 2 - c / 2, y - c / 2, c, c);
+        g.setColor(new Color(0xB8, 0x86, 0x0B));
+        g.drawOval(startX + spacing * 2 - c / 2, y - c / 2, c - 1, c - 1);
+
+        // Spike (red triangle)
+        int sx = startX + spacing * 3;
+        int sh = (int) (9 * scale);
+        g.setColor(new Color(0xFF, 0x52, 0x52));
+        int[] triX = {sx, sx - sh, sx + sh};
+        int[] triY = {y - sh, y + sh, y + sh};
+        g.fillPolygon(triX, triY, 3);
+        g.setColor(new Color(0xCC, 0x00, 0x00));
+        g.drawPolygon(triX, triY, 3);
+    }
+
+    /**
      * Draws the HUD: health bar + HP number in the top-left,
      * coin count in the top-right.
      */
     private void drawHUD(Graphics2D g, int width, int height) {
-        int margin = 10;
+        int panelPad = 12;
         int barWidth = 180;
         int barHeight = 18;
-        int barX = margin;
-        int barY = margin;
+        int panelH = barHeight + panelPad * 2;
+        // Vertically center the panels within the reserved header strip
+        int margin = (height - panelH) / 2;
 
-        // --- Health bar background (dark) ---
-        g.setColor(new Color(0x33, 0x33, 0x33));
+        // Pre-measure text to size the panels
+        g.setFont(new Font("Arial", Font.BOLD, 14));
+        FontMetrics fm = g.getFontMetrics();
+        String hpText = player.getHealth() + " / " + player.getMaxHealth();
+        int hpTextW = fm.stringWidth(hpText);
+
+        g.setFont(new Font("Arial", Font.BOLD, 16));
+        fm = g.getFontMetrics();
+        String coinText = "Coins: " + coinsCollected + "/" + totalCoins;
+        int coinIconW = 12 + 6; // icon + gap
+        int coinTextW = fm.stringWidth(coinText);
+
+        int healthPanelW = barWidth + 10 + hpTextW + panelPad * 2;
+        int coinPanelW = coinIconW + coinTextW + panelPad * 2;
+
+        // --- Translucent health panel (top-left) ---
+        drawHUDPanel(g, margin, margin, healthPanelW, panelH);
+        int barX = margin + panelPad;
+        int barY = margin + panelPad;
+
+        // --- Health bar track ---
+        g.setColor(new Color(0x10, 0x10, 0x1e));
         g.fillRoundRect(barX, barY, barWidth, barHeight, 6, 6);
 
-        // --- Health bar fill (green → red as HP drops) ---
+        // --- Health bar fill (green → yellow → red as HP drops) ---
         double hpRatio = (double) player.getHealth() / player.getMaxHealth();
         int fillW = (int) (barWidth * hpRatio);
         Color hpColor;
@@ -447,73 +668,194 @@ class GamePanel extends JPanel {
         } else if (hpRatio > 0.25) {
             hpColor = new Color(0xFF, 0xC1, 0x07);   // yellow
         } else {
-            hpColor = new Color(0xF4, 0x43, 0x36);   // red
+            hpColor = new Color(0xE5, 0x39, 0x35);   // red
         }
         if (fillW > 0) {
             g.setColor(hpColor);
             g.fillRoundRect(barX, barY, fillW, barHeight, 6, 6);
         }
 
-        // --- Health bar outline ---
-        g.setColor(Color.WHITE);
+        // --- Health bar outline (indigo) ---
+        g.setColor(new Color(0x55, 0x55, 0x88));
         g.drawRoundRect(barX, barY, barWidth - 1, barHeight - 1, 6, 6);
 
-        // --- HP text ---
+        // --- HP text (cyan) ---
         g.setFont(new Font("Arial", Font.BOLD, 14));
-        FontMetrics fm = g.getFontMetrics();
-        String hpText = player.getHealth() + " / " + player.getMaxHealth();
-        g.setColor(Color.WHITE);
+        fm = g.getFontMetrics();
+        g.setColor(new Color(0x66, 0xCC, 0xFF));
         int hpTextX = barX + barWidth + 10;
         int hpTextY = barY + barHeight / 2 + fm.getAscent() / 2 - 2;
         g.drawString(hpText, hpTextX, hpTextY);
 
-        // --- Coin count (top-right) ---
-        g.setFont(new Font("Arial", Font.BOLD, 16));
-        fm = g.getFontMetrics();
-        String coinText = "Coins: " + coinsCollected;
-        int coinTextW = fm.stringWidth(coinText);
-        g.setColor(new Color(255, 215, 0)); // gold
-        g.drawString(coinText, width - coinTextW - margin, barY + barHeight / 2 + fm.getAscent() / 2 - 2);
+        // --- Translucent coin panel (top-right) ---
+        int coinPanelX = width - margin - coinPanelW;
+        drawHUDPanel(g, coinPanelX, margin, coinPanelW, panelH);
 
-        // Small coin icon next to the text
+        // Coin icon
         int iconSize = 12;
-        int iconX = width - coinTextW - margin - iconSize - 6;
-        int iconY = barY + barHeight / 2 - iconSize / 2;
-        g.setColor(new Color(255, 215, 0)); // gold
+        int iconX = coinPanelX + panelPad;
+        int iconY = margin + panelPad + barHeight / 2 - iconSize / 2;
+        g.setColor(new Color(255, 215, 0));
         g.fillOval(iconX, iconY, iconSize, iconSize);
         g.setColor(new Color(0xB8, 0x86, 0x0B));
         g.drawOval(iconX, iconY, iconSize - 1, iconSize - 1);
+
+        // Coin text (gold)
+        g.setFont(new Font("Arial", Font.BOLD, 16));
+        fm = g.getFontMetrics();
+        g.setColor(new Color(255, 215, 0));
+        g.drawString(coinText, iconX + iconSize + 6, iconY + iconSize / 2 + fm.getAscent() / 2 - 2);
+
+        // Level indicator goes in the space between the two panels
+        int healthPanelRight = margin + healthPanelW;
+        drawLevelIndicator(g, width, height, healthPanelRight, coinPanelX);
     }
 
     /**
-     * Draws a semi-transparent game over overlay.
+     * Draws the current level as two stacked lines ("LEVEL X / 3" above the
+     * level name), centered in the header strip. The name's font shrinks if
+     * needed so the text never runs into the health or coin panels.
+     *
+     * @param leftLimit  x where the health panel ends
+     * @param rightLimit x where the coin panel begins
+     */
+    private void drawLevelIndicator(Graphics2D g, int width, int height,
+                                    int leftLimit, int rightLimit) {
+        int centerX = width / 2;
+        int gap = 12; // breathing room next to each panel
+        // Widest text that stays centered without crossing either panel
+        int maxW = 2 * Math.min(centerX - leftLimit, rightLimit - centerX) - gap * 2;
+
+        String levelText = "LEVEL " + (currentLevel + 1) + " / " + Levels.COUNT;
+        String name = levelConfig.getLevelName();
+
+        Font levelFont = new Font("Arial", Font.BOLD, 11);
+        FontMetrics levelFm = g.getFontMetrics(levelFont);
+
+        // Start at 18pt and shrink until the name fits
+        int nameSize = 18;
+        Font nameFont = new Font("Arial", Font.BOLD, nameSize);
+        while (g.getFontMetrics(nameFont).stringWidth(name) > maxW && nameSize > 10) {
+            nameSize--;
+            nameFont = new Font("Arial", Font.BOLD, nameSize);
+        }
+        FontMetrics nameFm = g.getFontMetrics(nameFont);
+
+        // Vertically center the two-line block in the header
+        int lineGap = 4;
+        int blockH = levelFm.getAscent() + lineGap + nameFm.getAscent();
+        int levelY = (height - blockH) / 2 + levelFm.getAscent();
+        int nameY = levelY + lineGap + nameFm.getAscent();
+
+        // "LEVEL X / 3" (muted indigo)
+        g.setFont(levelFont);
+        g.setColor(new Color(0x99, 0x99, 0xCC));
+        drawCentered(g, levelText, centerX, levelY, levelFm);
+
+        // Level name (gold) with drop shadow
+        g.setFont(nameFont);
+        g.setColor(new Color(0, 0, 0, 120));
+        drawCentered(g, name, centerX + 2, nameY + 2, nameFm);
+        g.setColor(new Color(0xFF, 0xD5, 0x4A));
+        drawCentered(g, name, centerX, nameY, nameFm);
+    }
+
+    /**
+     * Draws a semi-transparent dark rounded panel with an indigo outline,
+     * used as the backing for HUD elements.
+     */
+    private void drawHUDPanel(Graphics2D g, int x, int y, int w, int h) {
+        g.setColor(new Color(0x12, 0x12, 0x2a, 200));
+        g.fillRoundRect(x, y, w, h, 10, 10);
+        g.setColor(new Color(0x55, 0x55, 0x88));
+        g.drawRoundRect(x, y, w - 1, h - 1, 10, 10);
+    }
+
+    /**
+     * Draws the themed "You Lose" end screen.
      */
     private void drawGameOverScreen(Graphics2D g, int width, int height) {
-        // Dim the background
-        g.setColor(new Color(0, 0, 0, 160));
+        // Themed background + dim the frozen world behind it
+        drawBackground(g, width, height);
+        g.setColor(new Color(0, 0, 0, 150));
         g.fillRect(0, 0, width, height);
 
         int centerX = width / 2;
+        int y = height / 2 - 120;
 
-        // "Game Over"
-        g.setColor(new Color(0xF4, 0x43, 0x36));
+        // "YOU LOSE" (red) with drop shadow
         g.setFont(new Font("Arial", Font.BOLD, 52));
         FontMetrics fm = g.getFontMetrics();
-        int y = height / 2 - 40;
-        drawCentered(g, "Game Over", centerX, y, fm);
+        g.setColor(new Color(0, 0, 0, 140));
+        drawCentered(g, "YOU LOSE", centerX + 3, y + 3, fm);
+        g.setColor(new Color(0xE5, 0x39, 0x35));
+        drawCentered(g, "YOU LOSE", centerX, y, fm);
 
-        // Coin summary
-        g.setColor(new Color(255, 215, 0)); // gold
+        // Gold divider
+        int dividerY = y + 22;
+        drawGoldDivider(g, centerX, dividerY, 340);
+
+        // Decorative sprite row
+        drawSpriteIcons(g, centerX, dividerY + 40, 0.8);
+
+        // Coin summary (gold)
+        g.setColor(new Color(255, 215, 0));
         g.setFont(new Font("Arial", Font.BOLD, 24));
         fm = g.getFontMetrics();
-        y += 50;
-        drawCentered(g, "Coins collected: " + coinsCollected, centerX, y, fm);
+        y = dividerY + 75;
+        drawCentered(g, "Coins collected: " + coinsCollected + "/" + totalCoins, centerX, y, fm);
 
-        // Restart prompt
-        g.setColor(new Color(0xcc, 0xcc, 0xcc));
-        g.setFont(new Font("Arial", Font.PLAIN, 18));
+        // Pulsing restart prompt
+        double pulse = 0.5 + 0.5 * Math.sin(System.currentTimeMillis() / 400.0);
+        int alpha = (int) (120 + 135 * pulse);
+        g.setColor(new Color(0xdd, 0xdd, 0xdd, alpha));
+        g.setFont(new Font("Arial", Font.BOLD, 20));
         fm = g.getFontMetrics();
-        y += 50;
+        y += 55;
+        drawCentered(g, "Press Enter to return to title", centerX, y, fm);
+    }
+
+    /**
+     * Draws the themed "You Won" end screen.
+     */
+    private void drawWinScreen(Graphics2D g, int width, int height) {
+        // Themed background + dim the frozen world behind it
+        drawBackground(g, width, height);
+        g.setColor(new Color(0, 0, 0, 150));
+        g.fillRect(0, 0, width, height);
+
+        int centerX = width / 2;
+        int y = height / 2 - 120;
+
+        // "YOU WON" (green) with drop shadow
+        g.setFont(new Font("Arial", Font.BOLD, 52));
+        FontMetrics fm = g.getFontMetrics();
+        g.setColor(new Color(0, 0, 0, 140));
+        drawCentered(g, "YOU WON", centerX + 3, y + 3, fm);
+        g.setColor(new Color(0x4C, 0xAF, 0x50));
+        drawCentered(g, "YOU WON", centerX, y, fm);
+
+        // Gold divider
+        int dividerY = y + 22;
+        drawGoldDivider(g, centerX, dividerY, 340);
+
+        // Decorative sprite row
+        drawSpriteIcons(g, centerX, dividerY + 40, 0.8);
+
+        // Completion summary (gold) — shown after all three levels are cleared
+        g.setColor(new Color(255, 215, 0));
+        g.setFont(new Font("Arial", Font.BOLD, 24));
+        fm = g.getFontMetrics();
+        y = dividerY + 75;
+        drawCentered(g, "All " + Levels.COUNT + " levels cleared!", centerX, y, fm);
+
+        // Pulsing restart prompt
+        double pulse = 0.5 + 0.5 * Math.sin(System.currentTimeMillis() / 400.0);
+        int alpha = (int) (120 + 135 * pulse);
+        g.setColor(new Color(0xdd, 0xdd, 0xdd, alpha));
+        g.setFont(new Font("Arial", Font.BOLD, 20));
+        fm = g.getFontMetrics();
+        y += 55;
         drawCentered(g, "Press Enter to return to title", centerX, y, fm);
     }
 
