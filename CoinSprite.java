@@ -1,10 +1,18 @@
+import java.awt.AlphaComposite;
+import java.awt.BasicStroke;
 import java.awt.Color;
+import java.awt.GradientPaint;
 import java.awt.Graphics2D;
+import java.awt.RadialGradientPaint;
+import java.awt.RenderingHints;
 import java.util.Set;
 
 /**
  * CoinSprite class
- * A static gold circle that the player can collect by overlapping it.
+ * An animated gold coin that the player can collect by overlapping it.
+ * The coin spins in place, bobs gently above a shadow, and glows.
+ * When collected it floats up, fades, and bursts
+ * into a ring of sparkles.
  * All coins exist from the start of the game; none are spawned later.
  *
  * @author Harshil Gandhi + Zoo Code
@@ -12,12 +20,23 @@ import java.util.Set;
  */
 
 public class CoinSprite implements Sprite {
+    private static final int SPIN_PERIOD = 80;     // frames per full spin (~1.3s)
+    private static final int BOB_PERIOD = 110;     // frames per bob up and down
+    private static final double BOB_HEIGHT = 2.5;  // pixels the coin bobs up and down
+    private static final int COLLECT_FRAMES = 24;  // length of the pickup animation
+
+    private static final Color GOLD_LIGHT = new Color(0xFF, 0xF1, 0x8A);
+    private static final Color GOLD = new Color(0xFF, 0xD7, 0x00);
+    private static final Color GOLD_DARK = new Color(0xC8, 0x8A, 0x00);
+    private static final Color GOLD_EDGE = new Color(0x8A, 0x5A, 0x00);
+
     private final double x;
     private final double y;
     private final int size;
-    private final Color color;
-    private final Color shineColor;
+    private final int phase; // per-coin animation offset so coins don't spin in sync
+    private int frame;
     private boolean collected;
+    private int collectFrame; // frames since collected
 
     /**
      * Creates a coin at the given pixel position (top-left of its bounding box).
@@ -30,8 +49,7 @@ public class CoinSprite implements Sprite {
         this.x = x;
         this.y = y;
         this.size = size;
-        this.color = new Color(255, 215, 0); // gold
-        this.shineColor = new Color(0xFFE680);
+        this.phase = Math.floorMod((int) x * 31 + (int) y * 17, 997);
         this.collected = false;
     }
 
@@ -43,10 +61,11 @@ public class CoinSprite implements Sprite {
     }
 
     /**
-     * Marks this coin as collected.
+     * Marks this coin as collected and starts its pickup animation.
      */
     public void collect() {
         this.collected = true;
+        this.collectFrame = 0;
     }
 
     /**
@@ -61,27 +80,175 @@ public class CoinSprite implements Sprite {
      */
     public void uncollect() {
         this.collected = false;
+        this.collectFrame = 0;
     }
 
     @Override
     public void draw(Graphics2D g, double x, double y, int frameW, int frameH) {
-        if (collected) return;
+        if (collected && collectFrame >= COLLECT_FRAMES) return; // pickup animation finished
 
-        int ix = (int) this.x;
-        int iy = (int) this.y;
+        // Draw on a copy so antialiasing and transparency don't leak into other sprites
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        if (collected) {
+            drawPickup(g2);
+        } else {
+            drawIdle(g2);
+        }
+        g2.dispose();
+    }
 
-        // Gold fill
-        g.setColor(color);
-        g.fillOval(ix, iy, size, size);
+    /**
+     * Draws the coin spinning and bobbing in place.
+     */
+    private void drawIdle(Graphics2D g) {
+        int t = frame + phase;
+        double bob = Math.sin(2 * Math.PI * t / BOB_PERIOD); // -1..1
+        double cx = this.x + size / 2.0;
+        double cy = this.y + size / 2.0 - bob * BOB_HEIGHT;
 
-        // Darker gold outline
-        g.setColor(new Color(0xB8860B));
-        g.drawOval(ix, iy, size - 1, size - 1);
+        // Shadow on the floor: smaller and fainter while the coin is higher
+        double shadowW = size * (0.75 - 0.1 * bob);
+        int shadowAlpha = (int) (70 - 20 * bob);
+        g.setColor(new Color(0, 0, 0, shadowAlpha));
+        g.fillOval((int) (this.x + size / 2.0 - shadowW / 2), (int) (this.y + size + 1),
+                   (int) shadowW, 4);
 
-        // Shine highlight (small arc in the top-left)
-        int shineR = size / 2;
-        g.setColor(shineColor);
-        g.drawArc(ix + 2, iy + 2, shineR, shineR, 200, 90);
+        drawGlow(g, cx, cy, size);
+        drawCoin(g, cx, cy, size, 2 * Math.PI * t / SPIN_PERIOD);
+    }
+
+    /**
+     * Draws the pickup animation: the coin rises, spins fast, and fades
+     * while a ring and sparkles burst outward.
+     */
+    private void drawPickup(Graphics2D g) {
+        double p = (double) collectFrame / COLLECT_FRAMES; // 0 → 1
+        double cx = this.x + size / 2.0;
+        double cy = this.y + size / 2.0 - 14 * p;
+        float fade = (float) (1 - p);
+
+        // Expanding ring
+        double ringR = size / 2.0 + 14 * p;
+        g.setColor(new Color(255, 230, 120, (int) (200 * fade)));
+        g.setStroke(new BasicStroke(2f));
+        g.drawOval((int) (cx - ringR), (int) (cy - ringR), (int) (ringR * 2), (int) (ringR * 2));
+
+        // Sparkles flying out diagonally
+        double dist = size / 2.0 + 16 * p;
+        for (int i = 0; i < 4; i++) {
+            double a = Math.PI / 4 + i * Math.PI / 2;
+            drawSparkle(g, cx + Math.cos(a) * dist, cy + Math.sin(a) * dist,
+                        4 * fade, (int) (255 * fade));
+        }
+
+        // The coin itself, spinning quickly, growing slightly, and fading out
+        g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, fade));
+        drawCoin(g, cx, cy, size * (1 + 0.3 * p), 2 * Math.PI * (frame + phase) / 12.0);
+    }
+
+    /**
+     * Draws a coin icon in the same style as the in-game coins, for use on
+     * the title screen, end screens, and HUD.
+     *
+     * @param g        graphics context (left unchanged)
+     * @param cx       center x
+     * @param cy       center y
+     * @param diameter coin diameter in pixels
+     * @param angle    spin angle in radians (0 = facing the viewer)
+     * @param glow     whether to draw the soft golden glow behind it
+     */
+    public static void drawIcon(Graphics2D g, double cx, double cy, double diameter,
+                                double angle, boolean glow) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        if (glow) {
+            drawGlow(g2, cx, cy, diameter);
+        }
+        drawCoin(g2, cx, cy, diameter, angle);
+        g2.dispose();
+    }
+
+    /**
+     * Draws a soft golden glow centered at (cx, cy) for a coin of diameter d.
+     */
+    private static void drawGlow(Graphics2D g, double cx, double cy, double d) {
+        float glowR = (float) (d * 0.95);
+        g.setPaint(new RadialGradientPaint(
+            (float) cx, (float) cy, glowR,
+            new float[]{0f, 1f},
+            new Color[]{new Color(255, 215, 0, 70), new Color(255, 215, 0, 0)}));
+        g.fillOval((int) (cx - glowR), (int) (cy - glowR), (int) (glowR * 2), (int) (glowR * 2));
+    }
+
+    /**
+     * Draws the coin centered at (cx, cy), turned by the given spin angle.
+     * The face narrows as the coin turns, and the edge shows as a darker rim
+     * on one side to give it thickness.
+     *
+     * @param d     coin diameter in pixels
+     * @param angle spin angle in radians (0 = facing the viewer)
+     */
+    private static void drawCoin(Graphics2D g, double cx, double cy, double d, double angle) {
+        double turn = Math.cos(angle);                  // 1 = face-on, 0 = edge-on
+        double w = Math.max(2, d * Math.abs(turn));     // visible face width
+        double thick = Math.min(3, d * 0.18) * Math.sin(angle); // edge shows to the side
+
+        int top = (int) Math.round(cy - d / 2);
+        int h = (int) Math.round(d);
+
+        // Coin edge (thickness)
+        g.setColor(GOLD_EDGE);
+        g.fillOval((int) Math.round(cx - w / 2 + thick), top, (int) Math.round(w), h);
+        if (Math.abs(thick) > 0.5) {
+            int ex = (int) Math.round(Math.min(cx, cx + thick));
+            g.fillRect(ex, top, (int) Math.ceil(Math.abs(thick)), h);
+        }
+
+        int fx = (int) Math.round(cx - w / 2);
+        int fw = (int) Math.round(w);
+        boolean front = turn >= 0;
+
+        // Face: diagonal gold gradient (the back face is a little darker)
+        g.setPaint(new GradientPaint(
+            fx, top, front ? GOLD_LIGHT : GOLD,
+            fx + fw, top + h, front ? GOLD_DARK : GOLD_EDGE));
+        g.fillOval(fx, top, fw, h);
+
+        // Rim
+        g.setColor(GOLD_DARK);
+        g.setStroke(new BasicStroke(1f));
+        g.drawOval(fx, top, fw - 1, h - 1);
+
+        // Details only show once the face is wide enough to read
+        if (fw >= 7) {
+            // Diamond emblem in the center
+            double ew = d * 0.16 * Math.abs(turn);
+            double eh = d * 0.24;
+            int[] px = {(int) cx, (int) (cx + ew), (int) cx, (int) (cx - ew)};
+            int[] py = {(int) (cy - eh), (int) cy, (int) (cy + eh), (int) cy};
+            g.setColor(front ? GOLD_DARK : GOLD_EDGE);
+            g.fillPolygon(px, py, 4);
+
+            // Shine on the upper-left of the face
+            g.setColor(new Color(255, 255, 255, front ? 190 : 90));
+            g.setStroke(new BasicStroke(1.5f));
+            g.drawArc(fx + 2, top + 2, Math.max(1, fw - 6), h - 6, 110, 70);
+        }
+    }
+
+    /**
+     * Draws a four-point star sparkle centered at (sx, sy).
+     */
+    private static void drawSparkle(Graphics2D g, double sx, double sy, double r, int alpha) {
+        if (r < 0.5 || alpha <= 0) return;
+        double k = r * 0.3; // pinch at the center
+        int[] px = {(int) sx, (int) (sx + k), (int) (sx + r), (int) (sx + k),
+                    (int) sx, (int) (sx - k), (int) (sx - r), (int) (sx - k)};
+        int[] py = {(int) (sy - r), (int) (sy - k), (int) sy, (int) (sy + k),
+                    (int) (sy + r), (int) (sy + k), (int) sy, (int) (sy - k)};
+        g.setColor(new Color(255, 255, 220, Math.min(255, alpha)));
+        g.fillPolygon(px, py, 8);
     }
 
     @Override
@@ -94,9 +261,12 @@ public class CoinSprite implements Sprite {
         return y;
     }
 
-    // No movement — coins are static
+    // Coins don't move — this just advances the animation
     @Override
     public void update(int frameW, int frameH, Set<Integer> keysDown) {
-        // no-op
+        frame++;
+        if (collected && collectFrame < COLLECT_FRAMES) {
+            collectFrame++;
+        }
     }
 }

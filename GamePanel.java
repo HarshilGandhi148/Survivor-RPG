@@ -32,8 +32,6 @@ class GamePanel extends JPanel {
     private GameState state;
     // Reference to the tile grid for wall collision checks
     private TileGrid tileGrid;
-    // Reference to the player sprite (enemies chase this)
-    private Sprite playerTarget;
     // Direct reference to the player for health/damage access
     private PlayerSprite player;
     // Frame counter for periodic enemy spawning
@@ -57,7 +55,7 @@ class GamePanel extends JPanel {
     private static final int MAP_H = 600;
     private static final int HEADER = 60;
 
-    private static final int ENEMY_SIZE = 20;
+    private static final int COIN_GRAB_INSET = 3; // coin hitbox is the gold disc minus this margin
     private static final int HAZARD_SIZE = 24;
     private static final int SPIKE_SIZE = 10;
     private static final int SPIKE_SPEED = 5;
@@ -69,6 +67,8 @@ class GamePanel extends JPanel {
     private static final int SPIKE_DAMAGE = 15;        // fixed damage dealt by a single spike hit
     private int hazardSpawnCounter;
     private int hitCooldown; // frames left before enemies can hit the player again
+    private static final int HUD_COIN_SPIN_FRAMES = 24; // length of the HUD coin's pickup spin (~0.4s)
+    private int hudCoinSpin; // frames left in the HUD coin's pickup spin (0 = facing forward)
     private boolean firstEnemySpawned;
 
     public GamePanel(Color color) {
@@ -137,16 +137,14 @@ class GamePanel extends JPanel {
                 // deals one hit, then is stunned (frozen) so the player can escape.
                 // After any hit, the player briefly can't be hit again so
                 // stacked enemies don't all land at once.
-                int pSize = player.getSize();
                 if (hitCooldown > 0) {
                     hitCooldown--;
                 }
                 for (Sprite s : sprites) {
                     if (s instanceof EnemySprite) {
                         EnemySprite enemy = (EnemySprite) s;
-                        if (hitCooldown == 0 && !enemy.isStunned() && overlaps(
-                                player.getX(), player.getY(), pSize,
-                                enemy.getX(), enemy.getY(), ENEMY_SIZE)) {
+                        if (hitCooldown == 0 && !enemy.isStunned() && touchesPlayer(
+                                enemy.getX(), enemy.getY(), enemy.getWidth(), enemy.getHeight())) {
                             player.damage(ENEMY_HIT_DAMAGE);
                             enemy.stun(ENEMY_STUN_FRAMES);
                             hitCooldown = HIT_COOLDOWN_FRAMES;
@@ -158,22 +156,27 @@ class GamePanel extends JPanel {
                 // then consume that spike so it cannot hit again.
                 for (Sprite s : sprites) {
                     if (s instanceof SpikeSprite && !((SpikeSprite) s).isHit()
-                            && overlaps(
-                            player.getX(), player.getY(), pSize,
-                            s.getX(), s.getY(), SPIKE_SIZE)) {
+                            && touchesPlayer(s.getX(), s.getY(), SPIKE_SIZE, SPIKE_SIZE)) {
                         ((SpikeSprite) s).markHit();
                         player.damage(SPIKE_DAMAGE);
                     }
                 }
 
                 // Check coin ↔ player overlap and collect
+                if (hudCoinSpin > 0) {
+                    hudCoinSpin--;
+                }
+                // The coin hitbox is slightly inside the gold disc, so the knight
+                // has to actually touch the coin rather than its empty corners
                 for (Sprite s : sprites) {
-                    if (s instanceof CoinSprite && !((CoinSprite) s).isCollected()
-                            && overlaps(
-                            player.getX(), player.getY(), pSize,
-                            s.getX(), s.getY(), ((CoinSprite) s).getSize())) {
-                        ((CoinSprite) s).collect();
+                    if (!(s instanceof CoinSprite)) continue;
+                    CoinSprite coin = (CoinSprite) s;
+                    int grab = coin.getSize() - COIN_GRAB_INSET * 2;
+                    if (!coin.isCollected() && touchesPlayer(
+                            coin.getX() + COIN_GRAB_INSET, coin.getY() + COIN_GRAB_INSET, grab, grab)) {
+                        coin.collect();
                         coinsCollected++;
+                        hudCoinSpin = HUD_COIN_SPIN_FRAMES; // spin the HUD coin icon
                     }
                 }
 
@@ -185,8 +188,7 @@ class GamePanel extends JPanel {
 
                 // Level complete: all coins collected AND player reaches the active exit
                 if (exit != null && exit.isActive()
-                        && overlaps(player.getX(), player.getY(), pSize,
-                                    exit.getX(), exit.getY(), exit.getSize())) {
+                        && touchesPlayer(exit.getX(), exit.getY(), exit.getSize(), exit.getSize())) {
                     if (currentLevel + 1 < Levels.COUNT) {
                         loadLevel(currentLevel + 1);
                     } else {
@@ -255,17 +257,16 @@ class GamePanel extends JPanel {
         // Walls first (drawn behind everything)
         sprites.add(new WallSprite(tileGrid, new Color(0x2a, 0x2a, 0x4a)));
 
-        // Player at the configured start cell, full health
+        // Player centered in the configured start cell, full health
         int[] start = levelConfig.getPlayerStart();
         PlayerSprite p = new PlayerSprite(
             start[0] * tileSize, start[1] * tileSize, tileSize, 5, Color.WHITE, tileGrid);
         this.player = p;
-        this.playerTarget = p;
         p.resetHealth();
         sprites.add(p);
 
         // Coins spread across the map
-        int coinSize = 16;
+        int coinSize = 20;
         int coinOffset = (tileSize - coinSize) / 2;
         for (int[] cell : levelConfig.getCoinCells()) {
             int px = cell[0] * tileSize + coinOffset;
@@ -285,16 +286,25 @@ class GamePanel extends JPanel {
         spawnCounter = 0;
         hazardSpawnCounter = 0;
         hitCooldown = 0;
+        hudCoinSpin = 0;
         firstEnemySpawned = false;
     }
 
     /**
-     * Returns true if two axis-aligned bounding boxes overlap.
+     * Returns true if two axis-aligned rectangles overlap.
      */
-    private static boolean overlaps(double ax, double ay, int asize,
-                                    double bx, double by, int bsize) {
-        return ax < bx + bsize && ax + asize > bx
-            && ay < by + bsize && ay + asize > by;
+    private static boolean overlaps(double ax, double ay, int aw, int ah,
+                                    double bx, double by, int bw, int bh) {
+        return ax < bx + bw && ax + aw > bx
+            && ay < by + bh && ay + ah > by;
+    }
+
+    /**
+     * Returns true if the given rectangle overlaps the player's hitbox.
+     */
+    private boolean touchesPlayer(double bx, double by, int bw, int bh) {
+        return overlaps(player.getX(), player.getY(), player.getWidth(), player.getHeight(),
+                        bx, by, bw, bh);
     }
 
     /**
@@ -332,14 +342,14 @@ class GamePanel extends JPanel {
         if (candidates.isEmpty()) return;
 
         int[] cell = candidates.get(random.nextInt(candidates.size()));
-        int offset = (tileSize - ENEMY_SIZE) / 2;
-        // Add random jitter (±4px) so overlapping enemies are visually distinguishable
+        // Add random jitter (±4px) so overlapping enemies are visually distinguishable.
+        // The enemy centers its own hitbox inside the tile.
         int jitterX = random.nextInt(9) - 4;
         int jitterY = random.nextInt(9) - 4;
-        int px = cell[0] * tileSize + offset + jitterX;
-        int py = cell[1] * tileSize + offset + jitterY;
+        int px = cell[0] * tileSize + jitterX;
+        int py = cell[1] * tileSize + jitterY;
 
-        EnemySprite enemy = new EnemySprite(px, py, ENEMY_SIZE, levelConfig.getEnemySpeed(), tileGrid, playerTarget);
+        EnemySprite enemy = new EnemySprite(px, py, tileSize, levelConfig.getEnemySpeed(), tileGrid, player);
         sprites.add(enemy);
     }
 
@@ -379,9 +389,8 @@ class GamePanel extends JPanel {
         int tileSize = tileGrid.getTileSize();
         double cellX = col * tileSize + tileSize / 2.0;
         double cellY = row * tileSize + tileSize / 2.0;
-        double half = player.getSize() / 2.0;
-        double dx = cellX - (player.getX() + half);
-        double dy = cellY - (player.getY() + half);
+        double dx = cellX - (player.getX() + player.getWidth() / 2.0);
+        double dy = cellY - (player.getY() + player.getHeight() / 2.0);
         return Math.sqrt(dx * dx + dy * dy);
     }
 
@@ -588,29 +597,18 @@ class GamePanel extends JPanel {
      * @param scale a multiplier for icon size (1 = default)
      */
     private void drawSpriteIcons(Graphics2D g, int centerX, int y, double scale) {
-        int spacing = (int) (50 * scale);
+        int spacing = (int) (64 * scale); // wide enough for the knight's lance to clear the scorpion
         int startX = centerX - (spacing * 3) / 2;
 
-        // Player (white square)
-        int p = (int) (20 * scale);
-        g.setColor(Color.WHITE);
-        g.fillRect(startX - p / 2, y - p / 2, p, p);
-        g.setColor(new Color(0x88, 0x88, 0x88));
-        g.drawRect(startX - p / 2, y - p / 2, p - 1, p - 1);
+        // Player: the knight, walking in place, facing right toward the scorpion
+        PlayerSprite.drawIcon(g, startX, y, (int) (34 * scale), false);
 
-        // Enemy (red square)
-        int e = (int) (16 * scale);
-        g.setColor(new Color(0xE5, 0x39, 0x35));
-        g.fillRect(startX + spacing - e / 2, y - e / 2, e, e);
-        g.setColor(new Color(0x8B, 0x00, 0x00));
-        g.drawRect(startX + spacing - e / 2, y - e / 2, e - 1, e - 1);
+        // Enemy: the scorpion, walking in place, facing left toward the knight
+        EnemySprite.drawIcon(g, startX + spacing, y, (int) (26 * scale), true);
 
-        // Coin (gold circle)
-        int c = (int) (18 * scale);
-        g.setColor(new Color(255, 215, 0));
-        g.fillOval(startX + spacing * 2 - c / 2, y - c / 2, c, c);
-        g.setColor(new Color(0xB8, 0x86, 0x0B));
-        g.drawOval(startX + spacing * 2 - c / 2, y - c / 2, c - 1, c - 1);
+        // Coin (same spinning, glowing coin as in-game; ~1.3s per spin like the level coins)
+        double spin = 2 * Math.PI * (System.currentTimeMillis() % 1300) / 1300.0;
+        CoinSprite.drawIcon(g, startX + spacing * 2, y, 20 * scale, spin, true);
 
         // Spike (red triangle)
         int sx = startX + spacing * 3;
@@ -644,7 +642,8 @@ class GamePanel extends JPanel {
         g.setFont(new Font("Arial", Font.BOLD, 16));
         fm = g.getFontMetrics();
         String coinText = "Coins: " + coinsCollected + "/" + totalCoins;
-        int coinIconW = 12 + 6; // icon + gap
+        int iconSize = 16;
+        int coinIconW = iconSize + 6; // icon + gap
         int coinTextW = fm.stringWidth(coinText);
 
         int healthPanelW = barWidth + 10 + hpTextW + panelPad * 2;
@@ -691,20 +690,17 @@ class GamePanel extends JPanel {
         int coinPanelX = width - margin - coinPanelW;
         drawHUDPanel(g, coinPanelX, margin, coinPanelW, panelH);
 
-        // Coin icon
-        int iconSize = 12;
+        // Coin icon: faces forward, and does one full spin right after a pickup
         int iconX = coinPanelX + panelPad;
-        int iconY = margin + panelPad + barHeight / 2 - iconSize / 2;
-        g.setColor(new Color(255, 215, 0));
-        g.fillOval(iconX, iconY, iconSize, iconSize);
-        g.setColor(new Color(0xB8, 0x86, 0x0B));
-        g.drawOval(iconX, iconY, iconSize - 1, iconSize - 1);
+        int iconCenterY = margin + panelPad + barHeight / 2;
+        double spin = 2 * Math.PI * hudCoinSpin / HUD_COIN_SPIN_FRAMES;
+        CoinSprite.drawIcon(g, iconX + iconSize / 2.0, iconCenterY, iconSize, spin, false);
 
         // Coin text (gold)
         g.setFont(new Font("Arial", Font.BOLD, 16));
         fm = g.getFontMetrics();
         g.setColor(new Color(255, 215, 0));
-        g.drawString(coinText, iconX + iconSize + 6, iconY + iconSize / 2 + fm.getAscent() / 2 - 2);
+        g.drawString(coinText, iconX + iconSize + 6, iconCenterY + fm.getAscent() / 2 - 2);
 
         // Level indicator goes in the space between the two panels
         int healthPanelRight = margin + healthPanelW;
@@ -802,7 +798,7 @@ class GamePanel extends JPanel {
         g.setColor(new Color(255, 215, 0));
         g.setFont(new Font("Arial", Font.BOLD, 24));
         fm = g.getFontMetrics();
-        y = dividerY + 75;
+        y = dividerY + 83; // leaves room below the knight icon
         drawCentered(g, "Coins collected: " + coinsCollected + "/" + totalCoins, centerX, y, fm);
 
         // Pulsing restart prompt
@@ -846,7 +842,7 @@ class GamePanel extends JPanel {
         g.setColor(new Color(255, 215, 0));
         g.setFont(new Font("Arial", Font.BOLD, 24));
         fm = g.getFontMetrics();
-        y = dividerY + 75;
+        y = dividerY + 83; // leaves room below the knight icon
         drawCentered(g, "All " + Levels.COUNT + " levels cleared!", centerX, y, fm);
 
         // Pulsing restart prompt
