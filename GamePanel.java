@@ -4,6 +4,7 @@ import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Random;
 import java.util.Set;
 
 /**
@@ -29,6 +30,18 @@ class GamePanel extends JPanel {
     private final Set<Integer> keysDown;
     // Current game state
     private GameState state;
+    // Reference to the tile grid for wall collision checks
+    private TileGrid tileGrid;
+    // Reference to the player sprite (enemies chase this)
+    private Sprite playerTarget;
+    // Frame counter for periodic enemy spawning
+    private int spawnCounter;
+    // Random number generator for spawn positions
+    private final Random random = new Random();
+
+    private static final int SPAWN_INTERVAL = 300; // frames between enemy spawns (~5s at 60fps)
+    private static final int ENEMY_SIZE = 20;
+    private static final int ENEMY_SPEED = 4;
 
     public GamePanel(Color color) {
         sprites = new ArrayList<>();
@@ -63,6 +76,19 @@ class GamePanel extends JPanel {
                 for (Sprite s : sprites) {
                     s.update(getWidth(), getHeight(), keysDown);
                 }
+                // Remove expired enemies (iterate in reverse to avoid index issues)
+                for (int i = sprites.size() - 1; i >= 0; i--) {
+                    Sprite s = sprites.get(i);
+                    if (s instanceof EnemySprite && ((EnemySprite) s).isExpired()) {
+                        sprites.remove(i);
+                    }
+                }
+                // Periodically spawn a new enemy
+                spawnCounter++;
+                if (spawnCounter >= SPAWN_INTERVAL && tileGrid != null && playerTarget != null) {
+                    spawnCounter = 0;
+                    spawnEnemy();
+                }
             }
             repaint();
         }).start();
@@ -71,6 +97,61 @@ class GamePanel extends JPanel {
     // Method to add sprites to the game panel
     public void addSprite(Sprite s) {
         this.sprites.add(s);
+    }
+
+    /**
+     * Sets the game context needed for enemy spawning.
+     * Must be called after the player sprite is created.
+     *
+     * @param grid   the tile grid for wall collision checks
+     * @param player the player sprite that enemies will chase
+     */
+    public void setGameContext(TileGrid grid, Sprite player) {
+        this.tileGrid = grid;
+        this.playerTarget = player;
+    }
+
+    /**
+     * Spawns a new EnemySprite at a random open cell along the inner border
+     * (row 1, last row-1, col 1, or last col-1), skipping cells that are walls.
+     */
+    private void spawnEnemy() {
+        int rows = tileGrid.getRows();
+        int cols = tileGrid.getCols();
+        int tileSize = tileGrid.getTileSize();
+
+        // Candidate edge cells: top row, bottom row, left col, right col (inner border)
+        ArrayList<int[]> candidates = new ArrayList<>();
+
+        // Top edge (row 1)
+        for (int c = 1; c < cols - 1; c++) {
+            if (!tileGrid.isWall(c, 1)) candidates.add(new int[]{c, 1});
+        }
+        // Bottom edge (row rows-2)
+        for (int c = 1; c < cols - 1; c++) {
+            if (!tileGrid.isWall(c, rows - 2)) candidates.add(new int[]{c, rows - 2});
+        }
+        // Left edge (col 1)
+        for (int r = 2; r < rows - 2; r++) {
+            if (!tileGrid.isWall(1, r)) candidates.add(new int[]{1, r});
+        }
+        // Right edge (col cols-2)
+        for (int r = 2; r < rows - 2; r++) {
+            if (!tileGrid.isWall(cols - 2, r)) candidates.add(new int[]{cols - 2, r});
+        }
+
+        if (candidates.isEmpty()) return;
+
+        int[] cell = candidates.get(random.nextInt(candidates.size()));
+        int offset = (tileSize - ENEMY_SIZE) / 2;
+        // Add random jitter (±4px) so overlapping enemies are visually distinguishable
+        int jitterX = random.nextInt(9) - 4;
+        int jitterY = random.nextInt(9) - 4;
+        int px = cell[0] * tileSize + offset + jitterX;
+        int py = cell[1] * tileSize + offset + jitterY;
+
+        EnemySprite enemy = new EnemySprite(px, py, ENEMY_SIZE, ENEMY_SPEED, tileGrid, playerTarget);
+        sprites.add(enemy);
     }
 
     // Method that draws based on current game state

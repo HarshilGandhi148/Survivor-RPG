@@ -58,7 +58,11 @@ public class Main {
 
             // Create a 40x40 white player square, starting near the center
             // Player at pixel (380, 280) = grid cell (9, 7) which is open
-            panel.addSprite(new PlayerSprite(380, 280, 40, 5, Color.WHITE, tileGrid));
+            PlayerSprite player = new PlayerSprite(380, 280, 40, 5, Color.WHITE, tileGrid);
+            panel.addSprite(player);
+
+            // Wire up game context so GamePanel can spawn enemies that chase the player
+            panel.setGameContext(tileGrid, player);
 
             // Set up the frame parameters and make visible
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
