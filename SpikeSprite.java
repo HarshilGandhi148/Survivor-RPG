@@ -12,7 +12,7 @@ import java.util.Set;
  */
 
 public class SpikeSprite implements Sprite {
-    private static final int MAX_LIFETIME = 90; // ~1.5 seconds at 60fps
+    private static final int MAX_LIFETIME = 120; // ~2 seconds at 60fps (spikes are slower, so they live a bit longer)
 
     private double x;
     private double y;

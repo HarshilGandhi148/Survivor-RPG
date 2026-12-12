@@ -1,10 +1,18 @@
+import java.awt.BasicStroke;
 import java.awt.Color;
+import java.awt.GradientPaint;
 import java.awt.Graphics2D;
+import java.awt.RadialGradientPaint;
+import java.awt.RenderingHints;
 import java.util.Set;
 
 /**
  * HazardSprite class
- * A stationary hazard that blinks on and off a few times, then explodes.
+ * A stationary spiked mine that arms itself, then explodes.
+ * While arming, a red warning ring closes in on it, its core blinks faster
+ * and faster, its spikes heat up from steel gray to orange, and it shakes
+ * just before it goes off. Its 8 spikes point the same directions the
+ * flying spikes will travel, so the player can see the danger lines.
  * When exploded, GamePanel checks isExploded() and spawns 8 SpikeSprites.
  *
  * @author Harshil Gandhi + Zoo Code
@@ -14,8 +22,10 @@ import java.util.Set;
 public class HazardSprite implements Sprite {
     private enum State { BLINKING, EXPLODED }
 
-    private static final int BLINK_FRAMES = 40;   // total blink duration (~0.67s at 60fps)
-    private static final int BLINK_TOGGLE = 5;    // toggle visibility every 5 frames
+    private static final int BLINK_FRAMES = 40;   // time until explosion (~0.67s at 60fps)
+
+    private static final Color STEEL = new Color(0x9A, 0x9A, 0xA8);
+    private static final Color HOT = new Color(0xFF, 0x6A, 0x1A);
 
     private final double x;
     private final double y;
@@ -42,37 +52,90 @@ public class HazardSprite implements Sprite {
     public void draw(Graphics2D g, double x, double y, int frameW, int frameH) {
         if (state == State.EXPLODED) return; // spikes will be drawn instead
 
-        // Blinking: visible every other toggle period
-        int cycle = (framesAlive / BLINK_TOGGLE) % 2;
-        int ix = (int) this.x;
-        int iy = (int) this.y;
-        if (cycle == 1) {
-            // "Off" phase: draw a faint outline only
-            g.setColor(new Color(255, 165, 0, 60));
-            g.drawOval(ix, iy, size, size);
-            return;
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+        double p = Math.min(1.0, (double) framesAlive / BLINK_FRAMES); // 0 → 1 as it arms
+        double cx = this.x + size / 2.0;
+        double cy = this.y + size / 2.0;
+
+        // Shake in the last 30% of the countdown
+        if (p > 0.7) {
+            cx += (framesAlive % 2 == 0) ? 1 : -1;
         }
 
-        // "On" phase: pulsing filled circle that grows as explosion approaches
-        double progress = (double) framesAlive / BLINK_FRAMES; // 0.0 → 1.0
-        int pulse = (int) (size * (0.6 + 0.4 * progress));
-        int px = ix + (size - pulse) / 2;
-        int py = iy + (size - pulse) / 2;
+        // Warning ring on the floor, closing in as the explosion gets near
+        double ringR = size * (1.3 - 0.7 * p);
+        g2.setColor(new Color(255, 60, 40, (int) (60 + 140 * p)));
+        g2.setStroke(new BasicStroke(1.5f));
+        g2.drawOval((int) (cx - ringR), (int) (cy - ringR), (int) (ringR * 2), (int) (ringR * 2));
 
-        // Outer glow
-        g.setColor(new Color(255, 100, 0, 100));
-        g.fillOval(px - 2, py - 2, pulse + 4, pulse + 4);
+        // Orange glow that grows stronger
+        float glowR = (float) (size * 0.9);
+        g2.setPaint(new RadialGradientPaint(
+            (float) cx, (float) cy, glowR,
+            new float[]{0f, 1f},
+            new Color[]{new Color(255, 120, 0, (int) (40 + 110 * p)), new Color(255, 120, 0, 0)}));
+        g2.fillOval((int) (cx - glowR), (int) (cy - glowR), (int) (glowR * 2), (int) (glowR * 2));
 
-        // Main body
-        g.setColor(Color.ORANGE);
-        g.fillOval(px, py, pulse, pulse);
+        // 8 spikes, matching the directions the flying spikes will go;
+        // they heat up from steel gray to orange
+        Color spikeColor = blend(STEEL, HOT, p);
+        double bodyR = size * 0.32;
+        double tipR = size * (0.44 + 0.08 * p);
+        double halfBase = Math.PI / 14; // half-width of each spike's base, in radians
+        g2.setColor(spikeColor);
+        for (int i = 0; i < 8; i++) {
+            double a = -Math.PI / 2 + i * Math.PI / 4;
+            int[] px = {
+                (int) Math.round(cx + Math.cos(a - halfBase) * bodyR),
+                (int) Math.round(cx + Math.cos(a) * tipR),
+                (int) Math.round(cx + Math.cos(a + halfBase) * bodyR)};
+            int[] py = {
+                (int) Math.round(cy + Math.sin(a - halfBase) * bodyR),
+                (int) Math.round(cy + Math.sin(a) * tipR),
+                (int) Math.round(cy + Math.sin(a + halfBase) * bodyR)};
+            g2.fillPolygon(px, py, 3);
+        }
 
-        // Inner hot core (gets brighter as explosion approaches)
-        int coreSize = (int) (pulse * (0.3 + 0.4 * progress));
-        int cx = px + (pulse - coreSize) / 2;
-        int cy = py + (pulse - coreSize) / 2;
-        g.setColor(Color.YELLOW);
-        g.fillOval(cx, cy, coreSize, coreSize);
+        // Dark metal body with a top-left highlight
+        int bd = (int) Math.round(size * 0.64);
+        int bx = (int) Math.round(cx - bd / 2.0);
+        int by = (int) Math.round(cy - bd / 2.0);
+        g2.setPaint(new GradientPaint(bx, by, new Color(0x55, 0x55, 0x62),
+                                      bx + bd, by + bd, new Color(0x1A, 0x1A, 0x22)));
+        g2.fillOval(bx, by, bd, bd);
+        g2.setColor(new Color(0x0E, 0x0E, 0x14));
+        g2.setStroke(new BasicStroke(1f));
+        g2.drawOval(bx, by, bd - 1, bd - 1);
+        g2.setColor(new Color(255, 255, 255, 90));
+        g2.drawArc(bx + 2, by + 2, bd - 6, bd - 6, 100, 70);
+
+        // Core light: blinks faster as the explosion approaches (every 8 frames → every 2)
+        int period = Math.max(2, (int) Math.round(8 - 6 * p));
+        boolean lit = (framesAlive / period) % 2 == 0;
+        int cd = (int) Math.round(size * 0.28);
+        int ccx = (int) Math.round(cx - cd / 2.0);
+        int ccy = (int) Math.round(cy - cd / 2.0);
+        if (lit) {
+            g2.setColor(new Color(0xFF, 0xD0, 0x40));
+            g2.fillOval(ccx, ccy, cd, cd);
+            g2.setColor(new Color(255, 255, 220));
+            g2.fillOval(ccx + cd / 4, ccy + cd / 4, cd / 2, cd / 2);
+        } else {
+            g2.setColor(new Color(0x7A, 0x1A, 0x10));
+            g2.fillOval(ccx, ccy, cd, cd);
+        }
+
+        g2.dispose();
+    }
+
+    // Mixes two colors: t = 0 gives a, t = 1 gives b
+    private static Color blend(Color a, Color b, double t) {
+        return new Color(
+            (int) (a.getRed() + (b.getRed() - a.getRed()) * t),
+            (int) (a.getGreen() + (b.getGreen() - a.getGreen()) * t),
+            (int) (a.getBlue() + (b.getBlue() - a.getBlue()) * t));
     }
 
     @Override

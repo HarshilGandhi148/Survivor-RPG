@@ -2,6 +2,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Random;
@@ -22,7 +23,7 @@ class GamePanel extends JPanel {
     /**
      * Enum representing the game states.
      */
-    private enum GameState { TITLE, PLAYING, GAME_OVER, YOU_WON }
+    private enum GameState { TITLE, INSTRUCTIONS, PLAYING, GAME_OVER, YOU_WON }
 
     // A list that contains the sprites to be animated
     private final ArrayList<Sprite> sprites;
@@ -58,14 +59,16 @@ class GamePanel extends JPanel {
     private static final int COIN_GRAB_INSET = 3; // coin hitbox is the gold disc minus this margin
     private static final int HAZARD_SIZE = 24;
     private static final int SPIKE_SIZE = 10;
-    private static final int SPIKE_SPEED = 5;
+    private static final double SPIKE_SPEED = 3.5; // px/frame (slower than the player's 5)
     private static final int MIN_SPAWN_DIST = 120; // min pixel distance from player when spawning a hazard
+    private static final int MAX_HAZARD_DIST = 280; // hazards prefer to spawn within this distance (7 tiles)
     private static final int MIN_ENEMY_SPAWN_DIST = 200; // min pixel distance from player when spawning an enemy
     private static final int ENEMY_HIT_DAMAGE = 10;    // HP lost when an enemy touches the player
     private static final int ENEMY_STUN_FRAMES = 60;   // enemy freezes for ~1s after a hit
     private static final int HIT_COOLDOWN_FRAMES = 45; // ~0.75s where the player can't be hit by enemies
     private static final int SPIKE_DAMAGE = 15;        // fixed damage dealt by a single spike hit
     private int hazardSpawnCounter;
+    private static final int FIRST_HAZARD_DELAY = 24; // first hazard spawns ~0.4s into each level
     private int hitCooldown; // frames left before enemies can hit the player again
     private static final int HUD_COIN_SPIN_FRAMES = 24; // length of the HUD coin's pickup spin (~0.4s)
     private int hudCoinSpin; // frames left in the HUD coin's pickup spin (0 = facing forward)
@@ -104,6 +107,16 @@ class GamePanel extends JPanel {
                 if (keysDown.contains(KeyEvent.VK_ENTER) || keysDown.contains(KeyEvent.VK_SPACE)) {
                     loadLevel(0);
                     state = GameState.PLAYING;
+                    keysDown.clear();
+                } else if (keysDown.contains(KeyEvent.VK_I)) {
+                    // I opens the instructions page
+                    state = GameState.INSTRUCTIONS;
+                    keysDown.clear();
+                }
+            } else if (state == GameState.INSTRUCTIONS) {
+                // Esc (or Backspace) goes back to the title screen
+                if (keysDown.contains(KeyEvent.VK_ESCAPE) || keysDown.contains(KeyEvent.VK_BACK_SPACE)) {
+                    state = GameState.TITLE;
                     keysDown.clear();
                 }
             } else if (state == GameState.PLAYING) {
@@ -293,7 +306,9 @@ class GamePanel extends JPanel {
 
         // Reset all dynamic counters
         spawnCounter = 0;
-        hazardSpawnCounter = 0;
+        // Start the hazard timer nearly full so the first hazard appears
+        // FIRST_HAZARD_DELAY frames into the level instead of a full interval in
+        hazardSpawnCounter = levelConfig.getHazardSpawnInterval() - FIRST_HAZARD_DELAY;
         hitCooldown = 0;
         hudCoinSpin = 0;
         skipLevelRequested = false;
@@ -364,23 +379,33 @@ class GamePanel extends JPanel {
     }
 
     /**
-     * Spawns a new HazardSprite at a random open interior cell that is at least
-     * MIN_SPAWN_DIST pixels away from the player.
+     * Spawns a new HazardSprite on an open cell the player can actually walk
+     * to (never inside a sealed-off area), between MIN_SPAWN_DIST and
+     * MAX_HAZARD_DIST pixels from the player so it's close enough to matter.
+     * If no cell fits that range, any reachable cell at least MIN_SPAWN_DIST
+     * away is used instead.
      */
     private void spawnHazard() {
         int rows = tileGrid.getRows();
         int cols = tileGrid.getCols();
         int tileSize = tileGrid.getTileSize();
+        boolean[][] reachable = reachableFromPlayer();
 
-        ArrayList<int[]> candidates = new ArrayList<>();
-        for (int r = 2; r < rows - 2; r++) {
-            for (int c = 2; c < cols - 2; c++) {
-                if (tileGrid.isWall(c, r)) continue;
-                if (distToPlayerCenter(c, r) < MIN_SPAWN_DIST) continue;
-                candidates.add(new int[]{c, r});
+        ArrayList<int[]> nearby = new ArrayList<>();
+        ArrayList<int[]> fallback = new ArrayList<>();
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                if (!reachable[r][c]) continue;
+                double dist = distToPlayerCenter(c, r);
+                if (dist < MIN_SPAWN_DIST) continue;
+                fallback.add(new int[]{c, r});
+                if (dist <= MAX_HAZARD_DIST) {
+                    nearby.add(new int[]{c, r});
+                }
             }
         }
 
+        ArrayList<int[]> candidates = nearby.isEmpty() ? fallback : nearby;
         if (candidates.isEmpty()) return;
 
         int[] cell = candidates.get(random.nextInt(candidates.size()));
@@ -389,6 +414,37 @@ class GamePanel extends JPanel {
         int py = cell[1] * tileSize + offset;
 
         sprites.add(new HazardSprite(px, py, HAZARD_SIZE));
+    }
+
+    /**
+     * Flood-fills the open cells starting from the player's cell.
+     *
+     * @return reachable[row][col] is true if the player can walk to that cell
+     */
+    private boolean[][] reachableFromPlayer() {
+        int rows = tileGrid.getRows();
+        int cols = tileGrid.getCols();
+        boolean[][] reachable = new boolean[rows][cols];
+        int[] start = tileGrid.pixelToGrid(player.getX() + player.getWidth() / 2.0,
+                                           player.getY() + player.getHeight() / 2.0);
+        if (tileGrid.isWall(start[0], start[1])) return reachable;
+
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        queue.add(start);
+        reachable[start[1]][start[0]] = true;
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        while (!queue.isEmpty()) {
+            int[] cell = queue.poll();
+            for (int[] d : dirs) {
+                int c = cell[0] + d[0];
+                int r = cell[1] + d[1];
+                if (!tileGrid.isWall(c, r) && !reachable[r][c]) {
+                    reachable[r][c] = true;
+                    queue.add(new int[]{c, r});
+                }
+            }
+        }
+        return reachable;
     }
 
     /**
@@ -432,6 +488,8 @@ class GamePanel extends JPanel {
         int h = getHeight();
         if (state == GameState.TITLE) {
             drawTitleScreen(g2d, w, h);
+        } else if (state == GameState.INSTRUCTIONS) {
+            drawInstructionsScreen(g2d, w, h);
         } else if (state == GameState.PLAYING) {
             // Reserved header strip for the HUD (map is offset below it)
             g2d.setColor(new Color(0x0a, 0x0a, 0x14));
@@ -500,7 +558,7 @@ class GamePanel extends JPanel {
         g.setFont(new Font("Arial", Font.PLAIN, 16));
         fm = g.getFontMetrics();
         y += 32;
-        drawCentered(g, "Controls: Arrow Keys to Move   |   N to Skip Level", centerX, y, fm);
+        drawCentered(g, "Controls: Arrow Keys to Move", centerX, y, fm);
 
         // --- Pulsing start prompt ---
         double pulse = 0.5 + 0.5 * Math.sin(System.currentTimeMillis() / 400.0);
@@ -510,6 +568,100 @@ class GamePanel extends JPanel {
         fm = g.getFontMetrics();
         y += 60;
         drawCentered(g, "Press Enter to Start", centerX, y, fm);
+
+        // --- Instructions prompt: "Press [I] for Instructions" with I on a key cap ---
+        y += 40;
+        drawKeyPrompt(g, "Press ", "I", " for Instructions", centerX, y);
+    }
+
+    /**
+     * Draws a centered prompt like "Press [I] for Instructions", with the key
+     * shown on a small key-cap box so it stands out from the text.
+     *
+     * @param y text baseline
+     */
+    private void drawKeyPrompt(Graphics2D g, String before, String key, String after,
+                               int centerX, int y) {
+        Font textFont = new Font("Arial", Font.BOLD, 18);
+        // Monospaced so a capital I has crossbars and can't be mistaken for an l
+        Font keyFont = new Font(Font.MONOSPACED, Font.BOLD, 20);
+        FontMetrics textFm = g.getFontMetrics(textFont);
+        FontMetrics keyFm = g.getFontMetrics(keyFont);
+
+        int padX = 8;
+        int gap = 4; // space between the key cap and the text on each side
+        int keyW = keyFm.stringWidth(key) + padX * 2;
+        int keyH = textFm.getAscent() + 10;
+        int beforeW = textFm.stringWidth(before);
+        int totalW = beforeW + gap + keyW + gap + textFm.stringWidth(after);
+        int x = centerX - totalW / 2;
+
+        Color textColor = new Color(0xcc, 0xcc, 0xee);
+        g.setFont(textFont);
+        g.setColor(textColor);
+        g.drawString(before, x, y);
+
+        // Key cap
+        int keyX = x + beforeW + gap;
+        int keyY = y - textFm.getAscent() - 4;
+        g.setColor(new Color(0x2a, 0x2a, 0x4a));
+        g.fillRoundRect(keyX, keyY, keyW, keyH, 8, 8);
+        g.setColor(new Color(0xFF, 0xD5, 0x4A)); // gold outline and letter, like the level name
+        g.drawRoundRect(keyX, keyY, keyW - 1, keyH - 1, 8, 8);
+        g.setFont(keyFont);
+        int keyTextY = keyY + (keyH + keyFm.getAscent() - keyFm.getDescent()) / 2;
+        g.drawString(key, keyX + padX, keyTextY);
+
+        g.setFont(textFont);
+        g.setColor(textColor);
+        g.drawString(after, keyX + keyW + gap, y);
+    }
+
+    /**
+     * Draws a simple instructions page: the goal, the controls, and what to avoid.
+     */
+    private void drawInstructionsScreen(Graphics2D g, int width, int height) {
+        drawBackground(g, width, height);
+
+        int centerX = width / 2;
+        int y = 110;
+
+        // Heading
+        g.setColor(Color.WHITE);
+        g.setFont(new Font("Arial", Font.BOLD, 40));
+        drawCentered(g, "HOW TO PLAY", centerX, y, g.getFontMetrics());
+        drawGoldDivider(g, centerX, y + 18, 300);
+
+        String[] lines = {
+            "Use the Arrow Keys to move.",
+            "Collect every coin in the level.",
+            "Then walk into the green exit portal.",
+            "Avoid the scorpions. Each hit costs 10 HP.",
+            "Avoid the orange blinking hazards. They explode into spikes.",
+            "If your health reaches 0, you lose.",
+            "Clear all 3 levels to win!",
+            "Press N to skip a level.",
+        };
+
+        // Left-aligned list, with the block centered on the screen
+        g.setFont(new Font("Arial", Font.PLAIN, 18));
+        FontMetrics fm = g.getFontMetrics();
+        int blockW = 0;
+        for (String line : lines) {
+            blockW = Math.max(blockW, fm.stringWidth(line));
+        }
+        int x = centerX - blockW / 2;
+        y += 70;
+        g.setColor(new Color(0xdd, 0xdd, 0xdd));
+        for (String line : lines) {
+            g.drawString("-  " + line, x - fm.stringWidth("-  "), y);
+            y += 34;
+        }
+
+        // Back prompt
+        g.setColor(new Color(0xaa, 0xaa, 0xcc));
+        g.setFont(new Font("Arial", Font.BOLD, 18));
+        drawCentered(g, "Press Esc to go back", centerX, height - 70, g.getFontMetrics());
     }
 
     /**
