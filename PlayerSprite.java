@@ -13,12 +13,15 @@ import java.util.Set;
  */
 
 public class PlayerSprite implements Sprite {
+    private static final int MAX_HEALTH = 100;
+
     private double x;
     private double y;
     private final int size;
     private final int speed;
     private final Color color;
     private final TileGrid tileGrid;
+    private int health;
 
     public PlayerSprite(double x, double y, int size, int speed, Color color, TileGrid tileGrid) {
         this.x = x;
@@ -27,6 +30,51 @@ public class PlayerSprite implements Sprite {
         this.speed = speed;
         this.color = color;
         this.tileGrid = tileGrid;
+        this.health = MAX_HEALTH;
+    }
+
+    /**
+     * Applies damage to the player, clamping health at 0.
+     *
+     * @param amount the amount of health to subtract
+     */
+    public void damage(int amount) {
+        health = Math.max(0, health - amount);
+    }
+
+    /**
+     * Returns true if the player has no health remaining.
+     */
+    public boolean isDead() {
+        return health <= 0;
+    }
+
+    /**
+     * Returns the player's current health.
+     */
+    public int getHealth() {
+        return health;
+    }
+
+    /**
+     * Returns the player's maximum health.
+     */
+    public int getMaxHealth() {
+        return MAX_HEALTH;
+    }
+
+    /**
+     * Returns the pixel size of the player square.
+     */
+    public int getSize() {
+        return size;
+    }
+
+    /**
+     * Resets health back to maximum (used on game restart).
+     */
+    public void resetHealth() {
+        health = MAX_HEALTH;
     }
 
     @Override

@@ -61,6 +61,25 @@ public class Main {
             PlayerSprite player = new PlayerSprite(380, 280, 40, 5, Color.WHITE, tileGrid);
             panel.addSprite(player);
 
+            // Add coins — all exist from the start, placed at open grid cells.
+            // 16px coin centered in a 40px tile: offset = (40-16)/2 = 12
+            int coinSize = 16;
+            int coinOffset = (40 - coinSize) / 2;
+            // (col, row) pairs chosen from open cells, spread across the map
+            int[][] coinCells = {
+                {2, 1},    // top-left area
+                {6, 2},    // upper middle-left
+                {15, 3},   // upper right
+                {3, 7},    // middle-left
+                {13, 8},   // middle-right (open area)
+                {16, 12},  // lower right
+            };
+            for (int[] cell : coinCells) {
+                int px = cell[0] * 40 + coinOffset;
+                int py = cell[1] * 40 + coinOffset;
+                panel.addSprite(new CoinSprite(px, py, coinSize));
+            }
+
             // Wire up game context so GamePanel can spawn enemies that chase the player
             panel.setGameContext(tileGrid, player);
 

@@ -22,6 +22,7 @@ public class SpikeSprite implements Sprite {
     private final TileGrid tileGrid;
     private int framesAlive;
     private boolean dead;
+    private boolean hit; // true once this spike has struck the player (consumes it)
 
     public SpikeSprite(double x, double y, double vx, double vy, int size, TileGrid tileGrid) {
         this.x = x;
@@ -39,6 +40,22 @@ public class SpikeSprite implements Sprite {
      */
     public boolean isDead() {
         return dead;
+    }
+
+    /**
+     * Returns true if this spike has already struck the player.
+     * A hit spike is consumed so it deals damage exactly once.
+     */
+    public boolean isHit() {
+        return hit;
+    }
+
+    /**
+     * Marks this spike as having struck the player.
+     */
+    public void markHit() {
+        this.hit = true;
+        this.dead = true;
     }
 
     @Override
