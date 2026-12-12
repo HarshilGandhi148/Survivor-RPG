@@ -70,6 +70,7 @@ class GamePanel extends JPanel {
     private static final int HUD_COIN_SPIN_FRAMES = 24; // length of the HUD coin's pickup spin (~0.4s)
     private int hudCoinSpin; // frames left in the HUD coin's pickup spin (0 = facing forward)
     private boolean firstEnemySpawned;
+    private boolean skipLevelRequested; // set when N is pressed during play
 
     public GamePanel(Color color) {
         sprites = new ArrayList<>();
@@ -82,7 +83,12 @@ class GamePanel extends JPanel {
         addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
-                keysDown.add(e.getKeyCode());
+                // add() returns false if the key was already held, so holding N
+                // (which auto-repeats) only skips one level
+                boolean newPress = keysDown.add(e.getKeyCode());
+                if (newPress && e.getKeyCode() == KeyEvent.VK_N && state == GameState.PLAYING) {
+                    skipLevelRequested = true;
+                }
             }
 
             @Override
@@ -186,9 +192,12 @@ class GamePanel extends JPanel {
                     exit.activate();
                 }
 
-                // Level complete: all coins collected AND player reaches the active exit
-                if (exit != null && exit.isActive()
-                        && touchesPlayer(exit.getX(), exit.getY(), exit.getSize(), exit.getSize())) {
+                // Level complete: all coins collected AND player reaches the active exit,
+                // or the player pressed N to skip the level
+                boolean reachedExit = exit != null && exit.isActive()
+                        && touchesPlayer(exit.getX(), exit.getY(), exit.getSize(), exit.getSize());
+                if (reachedExit || skipLevelRequested) {
+                    skipLevelRequested = false;
                     if (currentLevel + 1 < Levels.COUNT) {
                         loadLevel(currentLevel + 1);
                     } else {
@@ -287,6 +296,7 @@ class GamePanel extends JPanel {
         hazardSpawnCounter = 0;
         hitCooldown = 0;
         hudCoinSpin = 0;
+        skipLevelRequested = false;
         firstEnemySpawned = false;
     }
 
@@ -490,7 +500,7 @@ class GamePanel extends JPanel {
         g.setFont(new Font("Arial", Font.PLAIN, 16));
         fm = g.getFontMetrics();
         y += 32;
-        drawCentered(g, "Controls: Arrow Keys to Move", centerX, y, fm);
+        drawCentered(g, "Controls: Arrow Keys to Move   |   N to Skip Level", centerX, y, fm);
 
         // --- Pulsing start prompt ---
         double pulse = 0.5 + 0.5 * Math.sin(System.currentTimeMillis() / 400.0);

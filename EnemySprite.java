@@ -5,9 +5,10 @@ import java.util.Set;
 
 /**
  * EnemySprite class
- * A scorpion that greedily chases the player, one step at a time.
- * Each frame it picks the axis (X or Y) with the larger gap to the player,
- * tries to move; if blocked by a wall, it falls back to the other axis.
+ * A scorpion that chases the player using A* pathfinding.
+ * Each frame it recomputes the shortest path to the player's current
+ * grid cell and moves toward the next cell in that path. This ensures
+ * the enemy navigates around walls and obstacles intelligently.
  * The scorpion is animated from a set of walk frames loaded from the
  * enemyFrames/ directory, and its hitbox is shaped like its body.
  *
@@ -172,8 +173,10 @@ public class EnemySprite implements Sprite {
     }
 
     /**
-     * Greedy chase: move toward the target along the axis with the larger gap.
-     * Falls back to the other axis if the primary is blocked by a wall.
+     * A* chase: recomputes the shortest path to the player every frame
+     * and moves toward the next cell in that path. If no path exists
+     * (or the enemy is in the same cell as the player), it moves
+     * directly toward the player.
      */
     @Override
     public void update(int frameW, int frameH, Set<Integer> keysDown) {
@@ -187,26 +190,43 @@ public class EnemySprite implements Sprite {
             return;
         }
 
-        // Chase center-to-center so the scorpion heads for the middle of the knight
-        double gapX = (target.getX() + target.getWidth() / 2.0) - (x + width / 2.0);
-        double gapY = (target.getY() + target.getHeight() / 2.0) - (y + height / 2.0);
+        int tileSize = tileGrid.getTileSize();
 
-        // Step at most 'speed', but never overshoot the target (prevents jitter)
-        double stepX = Math.signum(gapX) * Math.min(speed, Math.abs(gapX));
-        double stepY = Math.signum(gapY) * Math.min(speed, Math.abs(gapY));
+        // Enemy's current grid cell (from hitbox center)
+        double enemyCX = x + width / 2.0;
+        double enemyCY = y + height / 2.0;
+        int enemyCol = (int) (enemyCX / tileSize);
+        int enemyRow = (int) (enemyCY / tileSize);
 
-        // Track horizontal facing for the animation
-        if (gapX < 0) {
-            facingLeft = true;
-        } else if (gapX > 0) {
-            facingLeft = false;
+        // Player's current grid cell (from hitbox center)
+        double playerCX = target.getX() + target.getWidth() / 2.0;
+        double playerCY = target.getY() + target.getHeight() / 2.0;
+        int playerCol = (int) (playerCX / tileSize);
+        int playerRow = (int) (playerCY / tileSize);
+
+        // Query A* for the next step along the shortest path
+        int[] next = AStar.nextStep(tileGrid.getGrid(), enemyCol, enemyRow, playerCol, playerRow);
+
+        // Determine the pixel-level movement target
+        double moveTargetX, moveTargetY;
+        if (next != null) {
+            // Head toward the center of the next cell in the path
+            moveTargetX = next[0] * tileSize + tileSize / 2.0;
+            moveTargetY = next[1] * tileSize + tileSize / 2.0;
+        } else {
+            // Same cell or no path: go directly toward the player
+            moveTargetX = playerCX;
+            moveTargetY = playerCY;
         }
 
-        boolean moved;
-        if (Math.abs(gapX) >= Math.abs(gapY)) {
-            moved = moveX(stepX, frameW) || moveY(stepY, frameH); // X first, fall back to Y
-        } else {
-            moved = moveY(stepY, frameH) || moveX(stepX, frameW); // Y first, fall back to X
+        // Move pixel-by-pixel toward the target (up to 'speed' pixels this frame)
+        boolean moved = moveToward(moveTargetX, moveTargetY, frameW, frameH);
+
+        // Track horizontal facing for the animation
+        if (moveTargetX < enemyCX - 0.5) {
+            facingLeft = true;
+        } else if (moveTargetX > enemyCX + 0.5) {
+            facingLeft = false;
         }
 
         // Advance the walk animation only when actually moving
@@ -220,38 +240,51 @@ public class EnemySprite implements Sprite {
     }
 
     /**
-     * Moves horizontally by up to 'step' pixels, stopping flush against walls.
+     * Moves the enemy toward (tx, ty) by up to 'speed' pixels, one pixel
+     * at a time. Each axis is checked independently for wall collisions,
+     * allowing the enemy to slide along walls.
      *
+     * @param tx     target x (pixel coordinate)
+     * @param ty     target y (pixel coordinate)
+     * @param frameW frame width for boundary clamping
+     * @param frameH frame height for boundary clamping
      * @return true if the enemy moved at all
      */
-    private boolean moveX(double step, int frameW) {
-        double start = x;
-        int dir = (int) Math.signum(step);
-        for (double left = Math.abs(step); left > 0 && dir != 0; left--) {
-            double next = Math.max(0, Math.min(frameW - width, x + dir * Math.min(1, left)));
-            if (next == x || tileGrid.collides(next, y, width, height)) {
-                break;
-            }
-            x = next;
+    private boolean moveToward(double tx, double ty, int frameW, int frameH) {
+        double cx = x + width / 2.0;
+        double cy = y + height / 2.0;
+        double dx = tx - cx;
+        double dy = ty - cy;
+        double dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < 0.5) {
+            return false;
         }
-        return x != start;
-    }
 
-    /**
-     * Moves vertically by up to 'step' pixels, stopping flush against walls.
-     *
-     * @return true if the enemy moved at all
-     */
-    private boolean moveY(double step, int frameH) {
-        double start = y;
-        int dir = (int) Math.signum(step);
-        for (double left = Math.abs(step); left > 0 && dir != 0; left--) {
-            double next = Math.max(0, Math.min(frameH - height, y + dir * Math.min(1, left)));
-            if (next == y || tileGrid.collides(x, next, width, height)) {
+        // Normalized direction
+        double nx = dx / dist;
+        double ny = dy / dist;
+
+        boolean moved = false;
+        for (int i = 0; i < speed; i++) {
+            double nextX = Math.max(0, Math.min(frameW - width, x + nx));
+            double nextY = Math.max(0, Math.min(frameH - height, y + ny));
+
+            // Move each axis independently for wall sliding
+            if (Math.abs(nextX - x) > 0.01 && !tileGrid.collides(nextX, y, width, height)) {
+                x = nextX;
+                moved = true;
+            }
+            if (Math.abs(nextY - y) > 0.01 && !tileGrid.collides(x, nextY, width, height)) {
+                y = nextY;
+                moved = true;
+            }
+
+            // Stop early if we reached the target
+            if (Math.abs(tx - (x + width / 2.0)) < 1.0
+                    && Math.abs(ty - (y + height / 2.0)) < 1.0) {
                 break;
             }
-            y = next;
         }
-        return y != start;
+        return moved;
     }
 }
