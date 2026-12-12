@@ -219,14 +219,20 @@ class GamePanel extends JPanel {
                     }
                 }
 
-                // Periodically spawn a new enemy
+                // Periodically spawn a new enemy (only if below the level's max)
                 spawnCounter++;
                 int currentInterval = firstEnemySpawned
                         ? levelConfig.getEnemySpawnInterval()
                         : levelConfig.getFirstEnemyDelay();
                 if (spawnCounter >= currentInterval && tileGrid != null) {
                     spawnCounter = 0;
-                    spawnEnemy();
+                    int enemyCount = 0;
+                    for (Sprite s : sprites) {
+                        if (s instanceof EnemySprite) enemyCount++;
+                    }
+                    if (enemyCount < levelConfig.getMaxEnemies()) {
+                        spawnEnemy();
+                    }
                     firstEnemySpawned = true;
                 }
 
@@ -542,7 +548,7 @@ class GamePanel extends JPanel {
         int dividerY = y + 22;
         drawGoldDivider(g, centerX, dividerY, 340);
 
-        // --- Decorative sprite row (player, enemy, coin, spike) ---
+        // --- Decorative sprite row (knight, scorpion, coin, hazard) ---
         y = dividerY + 45;
         drawSpriteIcons(g, centerX, y, 1.0);
 
@@ -637,7 +643,7 @@ class GamePanel extends JPanel {
             "Collect every coin in the level.",
             "Then walk into the green exit portal.",
             "Avoid the scorpions. Each hit costs 10 HP.",
-            "Avoid the orange blinking hazards. They explode into spikes.",
+            "Avoid the spiked mines. They explode into 8 flying spikes.",
             "If your health reaches 0, you lose.",
             "Clear all 3 levels to win!",
             "Press N to skip a level.",
@@ -753,8 +759,8 @@ class GamePanel extends JPanel {
     }
 
     /**
-     * Draws a decorative row of the four gameplay motifs (player, enemy, coin,
-     * spike) centered horizontally. Reused on the title and end screens.
+     * Draws a decorative row of the four gameplay motifs (knight, scorpion, coin,
+     * hazard) centered horizontally. Reused on the title and end screens.
      *
      * @param scale a multiplier for icon size (1 = default)
      */
@@ -772,15 +778,8 @@ class GamePanel extends JPanel {
         double spin = 2 * Math.PI * (System.currentTimeMillis() % 1300) / 1300.0;
         CoinSprite.drawIcon(g, startX + spacing * 2, y, 20 * scale, spin, true);
 
-        // Spike (red triangle)
-        int sx = startX + spacing * 3;
-        int sh = (int) (9 * scale);
-        g.setColor(new Color(0xFF, 0x52, 0x52));
-        int[] triX = {sx, sx - sh, sx + sh};
-        int[] triY = {y - sh, y + sh, y + sh};
-        g.fillPolygon(triX, triY, 3);
-        g.setColor(new Color(0xCC, 0x00, 0x00));
-        g.drawPolygon(triX, triY, 3);
+        // Hazard: the spiked mine, looping through its arming animation
+        HazardSprite.drawIcon(g, startX + spacing * 3, y, (int) (26 * scale));
     }
 
     /**

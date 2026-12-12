@@ -52,23 +52,50 @@ public class HazardSprite implements Sprite {
     public void draw(Graphics2D g, double x, double y, int frameW, int frameH) {
         if (state == State.EXPLODED) return; // spikes will be drawn instead
 
+        double p = Math.min(1.0, (double) framesAlive / BLINK_FRAMES); // 0 → 1 as it arms
+        drawMine(g, this.x + size / 2.0, this.y + size / 2.0, size, p, framesAlive, true);
+    }
+
+    /**
+     * Draws a hazard icon for menus (title and end screens). It loops through
+     * the arming animation without the warning ring, so it stays compact.
+     *
+     * @param cx   center x
+     * @param cy   center y
+     * @param size hazard size in pixels
+     */
+    public static void drawIcon(Graphics2D g, double cx, double cy, int size) {
+        // ~16ms per game frame; loop the countdown with a short pause after it
+        int loop = BLINK_FRAMES + 20;
+        int frame = (int) (System.currentTimeMillis() / 16 % loop);
+        double p = Math.min(1.0, (double) frame / BLINK_FRAMES);
+        drawMine(g, cx, cy, size, p, frame, false);
+    }
+
+    /**
+     * Draws the mine centered at (cx, cy).
+     *
+     * @param p     arming progress, 0 (just spawned) to 1 (about to explode)
+     * @param frame frames since it spawned (drives the blinking and shaking)
+     * @param ring  whether to draw the red warning ring on the floor
+     */
+    private static void drawMine(Graphics2D g, double cx, double cy, int size,
+                                 double p, int frame, boolean ring) {
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-        double p = Math.min(1.0, (double) framesAlive / BLINK_FRAMES); // 0 → 1 as it arms
-        double cx = this.x + size / 2.0;
-        double cy = this.y + size / 2.0;
-
         // Shake in the last 30% of the countdown
         if (p > 0.7) {
-            cx += (framesAlive % 2 == 0) ? 1 : -1;
+            cx += (frame % 2 == 0) ? 1 : -1;
         }
 
         // Warning ring on the floor, closing in as the explosion gets near
-        double ringR = size * (1.3 - 0.7 * p);
-        g2.setColor(new Color(255, 60, 40, (int) (60 + 140 * p)));
-        g2.setStroke(new BasicStroke(1.5f));
-        g2.drawOval((int) (cx - ringR), (int) (cy - ringR), (int) (ringR * 2), (int) (ringR * 2));
+        if (ring) {
+            double ringR = size * (1.3 - 0.7 * p);
+            g2.setColor(new Color(255, 60, 40, (int) (60 + 140 * p)));
+            g2.setStroke(new BasicStroke(1.5f));
+            g2.drawOval((int) (cx - ringR), (int) (cy - ringR), (int) (ringR * 2), (int) (ringR * 2));
+        }
 
         // Orange glow that grows stronger
         float glowR = (float) (size * 0.9);
@@ -113,7 +140,7 @@ public class HazardSprite implements Sprite {
 
         // Core light: blinks faster as the explosion approaches (every 8 frames → every 2)
         int period = Math.max(2, (int) Math.round(8 - 6 * p));
-        boolean lit = (framesAlive / period) % 2 == 0;
+        boolean lit = (frame / period) % 2 == 0;
         int cd = (int) Math.round(size * 0.28);
         int ccx = (int) Math.round(cx - cd / 2.0);
         int ccy = (int) Math.round(cy - cd / 2.0);

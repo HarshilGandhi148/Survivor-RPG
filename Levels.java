@@ -63,6 +63,7 @@ public class Levels {
             60,    // first enemy delay (~1s)
             4,     // enemy speed px/frame
             300,   // hazard spawn interval (~5s)
+            2,     // max enemies on screen
             coins,
             new int[]{9, 7},   // player start
             new int[]{17, 1},  // exit: top edge
@@ -108,6 +109,7 @@ public class Levels {
             90,    // first enemy delay (~1.5s)
             4,     // enemy speed px/frame (below player speed 5 so enemies can be outrun)
             240,   // hazard spawn interval (~4s)
+            3,     // max enemies on screen
             coins,
             new int[]{9, 7},   // player start: center of the great hall
             new int[]{18, 7},  // exit: right edge, east wing
@@ -156,6 +158,7 @@ public class Levels {
             90,    // first enemy delay (~1.5s)
             4,     // enemy speed px/frame (below player speed 5 so enemies can be outrun)
             180,   // hazard spawn interval (~3s)
+            4,     // max enemies on screen
             coins,
             new int[]{2, 2},   // player start: west chamber
             new int[]{9, 13},  // exit: bottom edge of the throne room
