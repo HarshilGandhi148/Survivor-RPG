@@ -43,6 +43,13 @@ class GamePanel extends JPanel {
     private static final int ENEMY_SIZE = 20;
     private static final int ENEMY_SPEED = 4;
 
+    private static final int HAZARD_SPAWN_INTERVAL = 450; // frames between hazard spawns (~7.5s at 60fps)
+    private static final int HAZARD_SIZE = 24;
+    private static final int SPIKE_SIZE = 10;
+    private static final int SPIKE_SPEED = 5;
+    private static final int MIN_SPAWN_DIST = 120; // min pixel distance from player when spawning a hazard
+    private int hazardSpawnCounter;
+
     public GamePanel(Color color) {
         sprites = new ArrayList<>();
         keysDown = new HashSet<>();
@@ -83,11 +90,38 @@ class GamePanel extends JPanel {
                         sprites.remove(i);
                     }
                 }
+
+                // Remove dead spikes (wall hit or timeout)
+                for (int i = sprites.size() - 1; i >= 0; i--) {
+                    Sprite s = sprites.get(i);
+                    if (s instanceof SpikeSprite && ((SpikeSprite) s).isDead()) {
+                        sprites.remove(i);
+                    }
+                }
+
+                // Convert exploded hazards into 8 spikes, then remove the hazard
+                for (int i = sprites.size() - 1; i >= 0; i--) {
+                    Sprite s = sprites.get(i);
+                    if (s instanceof HazardSprite && ((HazardSprite) s).isExploded()) {
+                        double cx = s.getX() + HAZARD_SIZE / 2.0;
+                        double cy = s.getY() + HAZARD_SIZE / 2.0;
+                        spawnSpikes(cx, cy);
+                        sprites.remove(i);
+                    }
+                }
+
                 // Periodically spawn a new enemy
                 spawnCounter++;
                 if (spawnCounter >= SPAWN_INTERVAL && tileGrid != null && playerTarget != null) {
                     spawnCounter = 0;
                     spawnEnemy();
+                }
+
+                // Periodically spawn a new hazard
+                hazardSpawnCounter++;
+                if (hazardSpawnCounter >= HAZARD_SPAWN_INTERVAL && tileGrid != null && playerTarget != null) {
+                    hazardSpawnCounter = 0;
+                    spawnHazard();
                 }
             }
             repaint();
@@ -152,6 +186,55 @@ class GamePanel extends JPanel {
 
         EnemySprite enemy = new EnemySprite(px, py, ENEMY_SIZE, ENEMY_SPEED, tileGrid, playerTarget);
         sprites.add(enemy);
+    }
+
+    /**
+     * Spawns a new HazardSprite at a random open interior cell that is at least
+     * MIN_SPAWN_DIST pixels away from the player.
+     */
+    private void spawnHazard() {
+        int rows = tileGrid.getRows();
+        int cols = tileGrid.getCols();
+        int tileSize = tileGrid.getTileSize();
+
+        ArrayList<int[]> candidates = new ArrayList<>();
+        for (int r = 2; r < rows - 2; r++) {
+            for (int c = 2; c < cols - 2; c++) {
+                if (tileGrid.isWall(c, r)) continue;
+                // Center of this cell
+                double cellX = c * tileSize + tileSize / 2.0;
+                double cellY = r * tileSize + tileSize / 2.0;
+                double dx = cellX - playerTarget.getX();
+                double dy = cellY - playerTarget.getY();
+                if (dx * dx + dy * dy < (double) MIN_SPAWN_DIST * MIN_SPAWN_DIST) continue;
+                candidates.add(new int[]{c, r});
+            }
+        }
+
+        if (candidates.isEmpty()) return;
+
+        int[] cell = candidates.get(random.nextInt(candidates.size()));
+        int offset = (tileSize - HAZARD_SIZE) / 2;
+        int px = cell[0] * tileSize + offset;
+        int py = cell[1] * tileSize + offset;
+
+        sprites.add(new HazardSprite(px, py, HAZARD_SIZE));
+    }
+
+    /**
+     * Spawns 8 spikes flying outward from (cx, cy) in all cardinal and
+     * diagonal directions at equal speed.
+     */
+    private void spawnSpikes(double cx, double cy) {
+        double s = SPIKE_SPEED;
+        double d = s / Math.sqrt(2.0); // normalized diagonal component
+        double[][] dirs = {
+            {0, -s}, {d, -d}, {s, 0}, {d, d},
+            {0, s},  {-d, d}, {-s, 0}, {-d, -d}
+        };
+        for (double[] dir : dirs) {
+            sprites.add(new SpikeSprite(cx, cy, dir[0], dir[1], SPIKE_SIZE, tileGrid));
+        }
     }
 
     // Method that draws based on current game state
