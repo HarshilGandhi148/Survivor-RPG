@@ -5,7 +5,7 @@
 Open a terminal in this folder and run:
 
 ```
-j_AWT_MAX_POLL_TIMEOUT=10 java Main.java
+_AWT_MAX_POLL_TIMEOUT=10 java Main.java
 ```
 
 Press **Enter** on the title screen to start, or **I** to see the instructions.
