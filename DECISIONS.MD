@@ -1,222 +1,188 @@
-Harshil Gandhi
+# Decisions
 
-I added A\* pathfinding to certain enemy types so they always take the shortest path to the player, 
-and capped how many of them can spawn to save computation, 
-since their paths have to keep updating as the player moves.
+**Harshil Gandhi**
 
-This twist makes the game harder because the enemies always take the optimal path to the player, so I need to encode the map for A\* and 
-rerun it for every enemy each loop, since the player keeps moving. 
-I also need to test the pathfinding, check that it isn't too computationally expensive, and make sure the enemies actually move.
+## Twist
 
-**Decomposition**
+I added A\* pathfinding to certain enemy types so they always take the shortest path to the player, and capped how many of them can spawn to save computation, since their paths have to keep updating as the player moves.
 
-Step 1: Player renders + arrow-key movement
+This twist makes the game harder because the enemies always take the optimal path to the player, so I need to encode the map for A\* and rerun it for every enemy each loop, since the player keeps moving. I also need to test the pathfinding, check that it isn't too computationally expensive, and make sure the enemies actually move.
 
-Oracle: run + eyes
+---
 
-Step 2: Collisions (walls block the player)
+## Decomposition
 
-Oracle: test/run
+| Step | Goal | Oracle |
+|:---:|---|---|
+| 1 | Player renders + arrow-key movement | run + eyes |
+| 2 | Collisions (walls block the player) | test/run |
+| 3 | Title screen to start the game | eyes |
+| 4 | Basic enemies that greedily chase the player and can get stuck on walls + lose condition | eyes + run |
+| 5 | Hazards that explode | eyes |
+| 6 | Coins to collect for points, health, time, level | eyes + run |
+| 7 | Victory condition (all coins collected) + restart | run |
+| 8 | Levels 2 & 3 | test/run |
+| 9 | Animations for the player, enemies, and pickups | eyes |
+| 10 | Twist: adjust the greedy enemy to use A\* pathfinding instead (encode the map, rerun A\* each loop as the player moves) | eyes + run |
+| 11 | Twist: cap how many A\* enemies spawn based on how many are already on the map, so it isn't too computationally expensive | eyes + run |
 
-Step 3: Title screen to start the game
+---
 
-Oracle: eyes
+## Grader Tour
 
-Step 4: Basic enemies that greedily chase the player and 
-can get stuck on walls + lose condition
+> **Tip:** Use **N** to skip a level if needed.
 
-Oracle: eyes + run
+### Title Screen, Status, Win/Loss condition, Restarting
 
-Step 5: Hazards that explode
+**Where to see it:** When you first run Main.java, you will start on the title screen (press Enter to continue). Once you are in the game, the health, level, and coins are shown at the top of the screen. After your health drops to 0, you will see a "You Lose" screen with a way to restart. After passing all three levels, you will see a win screen.
 
-Oracle: eyes
+### Player with player controls
 
-Step 6: Coins to collect for points, health, time, level
+**Where to see it:** The knight can be moved around with the arrow keys. It faces the direction it's moving.
 
-Oracle: eyes + run
+### Two kinds of opponents
 
-Step 7: Victory condition (all coins collected) + restart
+**Where to see it:** Scorpions will spawn from the edges of the screen and chase the knight. Hazards will periodically pop up on the screen and explode.
 
-Oracle: run
+### Three kinds of things that affect world play
 
-Step 8: Levels 2 & 3
+**Where to see it:** There are walls in the game, coins to collect to advance, and an exit to reach once all coins are collected.
 
-Oracle: test/run
+### At least three stages
 
-Step 9: Animations for the player, enemies, and pickups
+**Where to see it:** There are three levels of gameplay. The level you are on is shown at the top of the screen.
 
-Oracle: eyes
+### Every kind of object has a picture
 
-Step 10: Twist: adjust the greedy enemy to use A\* pathfinding instead
-(encode the map, rerun A\* each loop as the player moves)
+**Where to see it:** Coins, walls, and hazards are drawn with Graphics2D. The player and enemies are animated with free sprites I found online.
 
-Oracle: eyes + run
+### Player and enemy have animations
 
-Step 11: Twist: cap how many A\* enemies spawn based on how many are 
-already on the map, so it isn't too computationally expensive
+**Where to see it:** The player is animated as a knight with a 7-frame walking sequence. The enemies (scorpions) are animated with a 4-frame walking sequence.
 
-Oracle: eyes + run
+### At least 10 JUnit tests
 
-**Grader tour**
+**Where to see it:** The GameTest.java file has 10 JUnit tests that all pass. The last 3 are focused on my twist of having enemies with A\* pathfinding.
 
-Use 'N' to skip a level if needed.
+### Twist: A\* pathfinding in enemies and enemies are capped
 
-Requirement: Title Screen, Status, Win/Loss condition, Restarting
+**Where to see it:** In the code, you can find AStar.java, an A\* algorithm that the enemies use to pathfind to the player. You can also play the game and see that enemies constantly take the best path to the player. I have also capped the number of enemies that spawn to prevent too much computation.
 
-Where to see it: When you first run Main.java, you will start on the title screen (press Enter to continue).
-Once you are in the game, the health, level, and coins are shown at the top of the screen.
-After your health drops to 0, you will see a "You Lose" screen with a way to restart.
-After passing all three levels, you will see a win screen.
+---
 
-Requirement: Player with player controls
+## Entries
 
-Where to see it: The knight can be moved around with the arrow keys. It faces the direction it's moving.
+For each entry, I used architect mode to plan, and then approved the plan for coding if I believed it was good.
 
-Requirement: Two kinds of opponents
+### Entry 1: Basic Movement
 
-Where to see it: Scorpions will spawn from the edges of the screen and chase the knight.
-Hazards will periodically pop up on the screen and explode.
+**Prompt:**
 
-Requirement: Three kinds of things that affect world play
+> "I want to create an RPG style game in Java. I have uploaded the barebones.
+> Use the provided barebones to create a square that moves around the screen with arrows keys."
 
-Where to see it: There are walls in the game, coins to collect to advance,
-and an exit to reach once all coins are collected.
+**Result:** **ACCEPTED**: Created a white square on a green screen, movable with the arrow keys. The movement was fluid in VS Code, but when I tested it in Ed, it was a little bit more choppy.
 
-Requirement: At least three stages
+**Verified by:** I ran Main.java and used the arrow keys to move the square around. It worked.
 
-Where to see it: There are three levels of gameplay. 
-The level you are on is shown at the top of the screen.
+**Went wrong:** N/A
 
-Requirement: Every kind of object has a picture.
+### Entry 2: Walls + Collisions
 
-Where to see it: Coins, walls, and hazards are drawn with Graphics2D. 
-The player and enemies are animated with free sprites I found online.
+**Prompt:**
 
-Requirement: Player and enemy have animations
+> "I have a 2D game where the player moves with the arrow keys.
+> I want to add walls the player can't walk through. Plan how to do this and keep the walls easy to turn into a grid for A* later."
 
-Where to see it: The player is animated as a knight with a 7-frame walking sequence. 
-The enemies (scorpions) are animated with a 4-frame walking sequence.
+**Result:** **ACCEPTED**: Added a set of walls on the screen. After testing, I saw that the player cannot go through the walls.
 
-Requirement: At least 10 JUnit tests
+**Verified by:** I ran Main.java and used the arrow keys to collide the square with the walls. The player couldn't go through walls.
 
-Where to see it: The GameTest.java file has 10 JUnit tests that all pass.
-The last 3 are focused on my twist of having enemies with A\* pathfinding.
+**Went wrong:** N/A
 
-Requirement: Twist - A\* pathfinding in enemies and enemies are capped
+### Entry 3: Greedy Enemies
 
-Where to see it: In the code, you can find AStar.java, an A\* algorithm
-that the enemies use to pathfind to the player. You can also play the game and see
-that enemies constantly take the best path to the player. I have also capped the number of
-enemies that spawn to prevent too much computation.
+**Prompt:**
 
-**Entries**
+> "I have a 2D RPG game with a player, walls, and splash screen.
+> I want to add enemies (red squares) that periodically spawn from the edges and greedily
+> try to get to the player."
 
-For each entry, I used architect mode to plan, 
-and then approved the plan for coding if I believed it was good.
+**Result:** **REJECTED**: The diff made enemies spawn too quickly.
 
-Entry 1: Basic Movement
+**Verified by:** Ran java Main.java; the enemies spawned too quickly and moved fast.
 
-Prompt: "I want to create an RPG style game in Java. I have uploaded the barebones. 
-Use the provided barebones to create a square that moves around the screen with arrows keys."
+**Reprompted:**
 
-Result: ACCEPTED: Created a white square on a green screen, movable with the arrow keys. The movement was fluid in VS Code, 
-but when I tested it in Ed, it was a little bit more choppy.
+> "Don't spawn enemies so quickly and make them smaller"
 
-Verified by: I ran Main.java and used the arrow keys to move the square around. It worked.
+**Second diff:** **ACCEPTED**: The enemies were smaller and slower. Each enemy seemed to follow a greedy approach to finding the player. I could tell because sometimes an enemy got stuck in a nook in the wall and couldn't leave efficiently.
 
-Went wrong: N/A
+**Verified by:** Ran java Main.java; the enemies spawned more slowly and were smaller, and I could tell there was a greedy algorithm in use.
 
-Entry 2: Walls + Collisions
+**Went wrong:** The enemy logic was correct, but I wasn't specific enough about what I wanted my enemies to do. Therefore, they ended up being too fast and too many for the game to work.
 
-Prompt: "I have a 2D game where the player moves with the arrow keys. 
-I want to add walls the player can't walk through. Plan how to do this and keep the walls easy to turn into a grid for A* later."
+### Entry 4: Exploding enemies
 
-Result: ACCEPTED: Added a set of walls on the screen. After testing, I saw that the player cannot go
-through the walls.
+**Prompt:**
 
-Verified by: I ran Main.java and used the arrow keys to collide the square with the walls. 
-The player couldn't go through walls.
+> "I'm building a 2D RPG. Right now it has one enemy type, which follows the player.
+> I want to add a second type which is a hazard that spawns on the map, blinks on and off a few times, and then explodes into spikes that fly out in 8 directions.
+> Each spike keeps going until it hits a wall or times out.
+> Plan out how you would build this."
 
-Went wrong: N/A
+**Result:** **ACCEPTED**: The diff added hazards that randomly spawn on the map and explode. These hazards send out spikes in 8 directions, and these spikes despawn after a certain time or if they hit a wall or the player.
 
-Entry 3: Greedy Enemies
+**Verified by:** Ran java Main.java and visually saw the hazards randomly spawn and explode on the map.
 
-Prompt: "I have a 2D RPG game with a player, walls, and splash screen. 
-I want to add enemies (red squares) that periodically spawn from the edges and greedily 
-try to get to the player."
+**Went wrong:** N/A
 
-Result: REJECTED: The diff made enemies spawn too quickly.
+### Entry 5: Adding coins and health
 
-Verified by: Ran java Main.java; the enemies spawned too quickly and moved fast.
+**Prompt:**
 
-Reprompted: "Don't spawn enemies so quickly and make them smaller"
+> "I'm building a 2D RPG and want to add two features:
+>
+> 1. Coins: Place coins around the map that the player can collect. All coins should exist from the start of the game. Don't spawn new ones later.
+> 2. Health: The player loses health when an enemy touches them, and keeps losing health for as long as the enemy stays in contact.
+>
+> On screen, show the player's health as both a bar and a number, and show how many coins they've collected."
 
-Second diff: ACCEPTED: The enemies were smaller and slower. Each enemy seemed to follow a greedy approach to finding the player.
-I could tell because sometimes an enemy got stuck in a nook in the wall and couldn't leave efficiently.
+**Result:** **REJECTED**: This diff showed that coins could be spawned in impossible locations (within a closed-off section of wall).
 
-Verified by: Ran java Main.java; the enemies spawned more slowly and were smaller, and I could tell there was a greedy algorithm in use.
+**Reprompted:**
 
-Went wrong: The enemy logic was correct, but I wasn't specific enough about what I wanted my enemies to do.
-Therefore, they ended up being too fast and too many for the game to work.
+> "The coins can be spawned in areas the player can't reach and also the health decreases super quick, make it ticks of decreasing health for the moving enemies."
 
-Entry 4: Exploding enemies
+**Result:** **ACCEPTED**: All coins were reachable by the player, and as the player moved over them, they were collected. The player also now has a health bar that decreases as an enemy contacts it.
 
-Prompt: "I'm building a 2D RPG. Right now it has one enemy type, which follows the player. 
-I want to add a second type which is a hazard that spawns on the map, blinks on and off a few times, and then explodes into spikes that fly out in 8 directions. 
-Each spike keeps going until it hits a wall or times out.
-Plan out how you would build this."
+**Verified by:** Ran java Main.java and visually saw the coins. Also, moved the player to enemies and saw that the health decreased.
 
-Result: ACCEPTED: The diff added hazards that randomly spawn on the map and explode. These hazards send out spikes
-in 8 directions, and these spikes despawn after a certain time or if they hit a wall or the player.
+**Went wrong:** Qwen wrote code to spawn coins in places that couldn't be reached.
 
-Verified by: Ran java Main.java and visually saw the hazards randomly spawn and explode on the map.
+### Entry 6: Adding Levels
 
-Went wrong: N/A
+**Prompt:**
 
-Entry 5: Adding coins and health
+> "I'm building a 2D RPG and want to add 3 levels.
+> To complete a level, the player has to collect all the coins and then reach the exit, which is somewhere along the edge of the map.
+> Each level should be harder than the one before where enemies spawn more quickly, and there are more hazards and more obstacles."
 
-Prompt: "I'm building a 2D RPG and want to add two features:
+**Result:** **ACCEPTED**: Qwen thought a lot about this prompt. First, it architected the levels and then created a temporary flood fill to ensure all levels were passable and coins were reachable.
 
-1. Coins: Place coins around the map that the player can collect. All coins should exist from the start of the game. Don't spawn new ones later.
-2. Health: The player loses health when an enemy touches them, and keeps losing health for as long as the enemy stays in contact.
+**Verified by:** Ran Main.java and visually played through all three levels.
 
-On screen, show the player's health as both a bar and a number, and show how many coins they've collected."
+**Went wrong:** Small formatting issues, but I was able to fix them with a couple more follow-ups.
 
-Result: REJECTED: This diff showed that coins could be spawned in impossible locations (within a closed-off section of wall).
+### Entry 7: Adding A\* to enemies
 
-Reprompted: "The coins can be spawned in areas the player can't reach and also the health decreases super quick, make it ticks of decreasing health for the moving enemies."
+**Prompt:**
 
-Result: ACCEPTED: All coins were reachable by the player, and as the player moved over them, they were collected.
-The player also now has a health bar that decreases as an enemy contacts it.
+> "Right now the enemies use a greedy approach to navigate to the players, implement A* pathfinding instead where the target is the player.
+> This should constantly update as the player moves."
 
-Verified by: Ran java Main.java and visually saw the coins. Also, moved the player 
-to enemies and saw that the health decreased.
+**Result:** **ACCEPTED**: Qwen was fairly quick at implementing A\*, and it made a big difference in the difficulty of gameplay. It was able to quickly implement A\* because the map was already set up as a 2D array.
 
-Went wrong: Qwen wrote code to spawn coins in places that couldn't be reached.
+**Verified by:** Ran Main.java and saw the enemies were much more efficient in getting to the player. Also, looked at the code to ensure A\* was being used.
 
-Entry 6: Adding Levels
-
-Prompt: "I'm building a 2D RPG and want to add 3 levels. 
-To complete a level, the player has to collect all the coins and then reach the exit, which is somewhere along the edge of the map. 
-Each level should be harder than the one before where enemies spawn more quickly, and there are more hazards and more obstacles."
-
-Result: ACCEPTED: Qwen thought a lot about this prompt. First, it architected
-the levels and then created a temporary flood fill to ensure all levels were passable and coins were reachable.
-
-Verified by: Ran Main.java and visually played through all three levels.
-
-Went wrong: Small formatting issues, but I was able to fix them with a couple more follow-ups.
-
-Entry 7: Adding A\* to enemies
-
-Prompt: "Right now the enemies use a greedy approach to navigate to the players, implement A* pathfinding instead where the target is the player. 
-This should constantly update as the player moves."
-
-Result: ACCEPTED: Qwen was fairly quick at implementing A\*, and it made a big difference
-in the difficulty of gameplay. It was able to quickly implement A\* because the map was already set up
-as a 2D array.
-
-Verified by: Ran Main.java and saw the enemies were much more efficient in getting to the player.
-Also, looked at the code to ensure A\* was being used.
-
-Went wrong: N/A
+**Went wrong:** N/A
