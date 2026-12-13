@@ -5,6 +5,7 @@ import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.RadialGradientPaint;
 import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.util.Set;
 
 /**
@@ -87,15 +88,15 @@ public class CoinSprite implements Sprite {
     public void draw(Graphics2D g, double x, double y, int frameW, int frameH) {
         if (collected && collectFrame >= COLLECT_FRAMES) return; // pickup animation finished
 
-        // Draw on a copy so antialiasing and transparency don't leak into other sprites
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         if (collected) {
+            // Draw on a copy so antialiasing and transparency don't leak into other sprites
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             drawPickup(g2);
+            g2.dispose();
         } else {
-            drawIdle(g2);
+            drawIdle(g);
         }
-        g2.dispose();
     }
 
     /**
@@ -114,8 +115,7 @@ public class CoinSprite implements Sprite {
         g.fillOval((int) (this.x + size / 2.0 - shadowW / 2), (int) (this.y + size + 1),
                    (int) shadowW, 4);
 
-        drawGlow(g, cx, cy, size);
-        drawCoin(g, cx, cy, size, 2 * Math.PI * t / SPIN_PERIOD);
+        drawIcon(g, cx, cy, size, 2 * Math.PI * t / SPIN_PERIOD, true);
     }
 
     /**
@@ -160,25 +160,50 @@ public class CoinSprite implements Sprite {
      */
     public static void drawIcon(Graphics2D g, double cx, double cy, double diameter,
                                 double angle, boolean glow) {
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        if (glow) {
-            drawGlow(g2, cx, cy, diameter);
-        }
-        drawCoin(g2, cx, cy, diameter, angle);
-        g2.dispose();
+        int d = (int) Math.round(diameter);
+        int step = Math.floorMod((int) Math.round(angle / (2 * Math.PI) * SPIN_STEPS), SPIN_STEPS);
+        BufferedImage img = coinImage(d, glow, step);
+        int r = img.getWidth() / 2;
+        g.drawImage(img, (int) Math.round(cx) - r, (int) Math.round(cy) - r, null);
     }
 
+    // How many different spin angles are drawn (one image each)
+    private static final int SPIN_STEPS = 40;
+    // Coin images, drawn once per size/glow/angle and reused every frame
+    private static final java.util.Map<Long, BufferedImage> COIN_CACHE = new java.util.HashMap<>();
+
     /**
-     * Draws a soft golden glow centered at (cx, cy) for a coin of diameter d.
+     * Returns the image of a coin of diameter d at spin step (0..SPIN_STEPS-1),
+     * with its glow if asked. The coin is centered in the image. Gradients and
+     * smooth edges are slow to draw, so each image is drawn only once.
      */
-    private static void drawGlow(Graphics2D g, double cx, double cy, double d) {
-        float glowR = (float) (d * 0.95);
-        g.setPaint(new RadialGradientPaint(
-            (float) cx, (float) cy, glowR,
-            new float[]{0f, 1f},
-            new Color[]{new Color(255, 215, 0, 70), new Color(255, 215, 0, 0)}));
-        g.fillOval((int) (cx - glowR), (int) (cy - glowR), (int) (glowR * 2), (int) (glowR * 2));
+    private static BufferedImage coinImage(int d, boolean glow, int step) {
+        long key = ((long) d << 20) | ((long) step << 1) | (glow ? 1 : 0);
+        BufferedImage img = COIN_CACHE.get(key);
+        if (img == null) {
+            int r = imageRadius(d, glow);
+            img = new BufferedImage(r * 2, r * 2, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = img.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            if (glow) {
+                int glowR = (int) Math.round(d * 0.95);
+                g.setPaint(new RadialGradientPaint(
+                    r, r, glowR,
+                    new float[]{0f, 1f},
+                    new Color[]{new Color(255, 215, 0, 70), new Color(255, 215, 0, 0)}));
+                g.fillOval(r - glowR, r - glowR, glowR * 2, glowR * 2);
+            }
+            drawCoin(g, r, r, d, 2 * Math.PI * step / SPIN_STEPS);
+            g.dispose();
+            COIN_CACHE.put(key, img);
+        }
+        return img;
+    }
+
+    // Half the side of a coin image: room for the glow, or just the coin
+    private static int imageRadius(int d, boolean glow) {
+        int coinR = (d + 1) / 2 + 3;
+        return glow ? Math.max(coinR, (int) Math.round(d * 0.95)) : coinR;
     }
 
     /**
@@ -249,6 +274,23 @@ public class CoinSprite implements Sprite {
                     (int) (sy + r), (int) (sy + k), (int) sy, (int) (sy - k)};
         g.setColor(new Color(255, 255, 220, Math.min(255, alpha)));
         g.fillPolygon(px, py, 8);
+    }
+
+    @Override
+    public java.awt.Rectangle getDrawBounds() {
+        int cx = (int) Math.round(x + size / 2.0);
+        int cy = (int) Math.round(y + size / 2.0);
+        if (collected && collectFrame >= COLLECT_FRAMES) {
+            return new java.awt.Rectangle(cx, cy, 0, 0); // nothing drawn anymore
+        }
+        if (collected) {
+            // Pickup: rises 14px while the ring and sparkles spread ~30px out
+            return new java.awt.Rectangle(cx - 36, cy - 52, 72, 88);
+        }
+        int r = imageRadius(size, true);
+        // Bobbing moves it up to 3px; the shadow sits just below the coin
+        int bottom = Math.max(cy + r + 4, (int) (y + size) + 7);
+        return new java.awt.Rectangle(cx - r - 2, cy - r - 5, r * 2 + 4, bottom - (cy - r - 5));
     }
 
     @Override

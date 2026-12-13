@@ -169,6 +169,14 @@ public class PlayerSprite implements Sprite {
     }
 
     @Override
+    public java.awt.Rectangle getDrawBounds() {
+        if (frames == null) {
+            return new java.awt.Rectangle((int) this.x - 1, (int) this.y - 1, width + 2, height + 2);
+        }
+        return frames.drawnBounds(this.x, this.y, width, height, facingLeft);
+    }
+
+    @Override
     public double getX() {
         return x;
     }

@@ -30,4 +30,10 @@ public interface Sprite {
     default void update(int frameW, int frameH, Set<Integer> keysDown) {
         // default no-op
     }
+
+    // The screen area this sprite draws on, so GamePanel only redraws the
+    // parts of the screen that change. null means "unknown": redraw everything.
+    default Rectangle getDrawBounds() {
+        return null;
+    }
 }

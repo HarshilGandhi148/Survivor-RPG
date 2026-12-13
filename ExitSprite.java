@@ -111,6 +111,12 @@ public class ExitSprite implements Sprite {
     }
 
     @Override
+    public java.awt.Rectangle getDrawBounds() {
+        // The active portal's pulsing ring reaches 8px outside the tile
+        return new java.awt.Rectangle((int) x - 10, (int) y - 10, size + 20, size + 20);
+    }
+
+    @Override
     public double getX() {
         return x;
     }

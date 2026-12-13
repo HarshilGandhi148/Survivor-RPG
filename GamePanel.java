@@ -1,10 +1,14 @@
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.KeyAdapter;
+import java.awt.image.BufferedImage;
 import java.awt.event.KeyEvent;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
@@ -49,6 +53,36 @@ class GamePanel extends JPanel {
     private LevelConfig levelConfig;
     // Reference to the exit portal for level-completion checks
     private ExitSprite exit;
+    // The map's background + walls, drawn once per level (they never change)
+    // and copied to the screen each frame instead of being redrawn
+    private BufferedImage mapLayer;
+    // The menu background, drawn once (it never changes)
+    private BufferedImage menuBackground;
+
+    // Only the parts of the screen that change are redrawn each frame. On a
+    // remote display like Ed, redrawing and sending the whole window 60 times
+    // a second is what made the game lag.
+    private boolean fullRepaintNeeded = true;
+    private GameState lastPaintedState;
+    // Where each sprite was drawn last frame (so its old spot gets cleared)
+    private Map<Sprite, Rectangle> lastBounds = new IdentityHashMap<>();
+    // The HUD's values last frame; the HUD is only redrawn when they change
+    private String lastHud = "";
+    // On menu screens: the area with animations (icons, pulsing prompt)
+    private Rectangle menuAnim;
+    // True once the current menu screen has been drawn in full
+    private boolean menuPainted;
+
+    // HUD fonts, created once instead of every frame
+    private static final Font HUD_HP_FONT = new Font("Arial", Font.BOLD, 14);
+    private static final Font HUD_COIN_FONT = new Font("Arial", Font.BOLD, 16);
+    private static final Font HUD_LEVEL_FONT = new Font("Arial", Font.BOLD, 11);
+    private static final Font[] HUD_NAME_FONTS = new Font[19]; // index = point size
+    static {
+        for (int size = 10; size <= 18; size++) {
+            HUD_NAME_FONTS[size] = new Font("Arial", Font.BOLD, size);
+        }
+    }
 
     // Play-field dimensions. The window is taller by HEADER so the HUD
     // occupies a reserved strip and never overlaps the map.
@@ -255,7 +289,8 @@ class GamePanel extends JPanel {
                     keysDown.clear();
                 }
             }
-            repaint();
+            refreshScreen();
+            SwingUtilities.invokeLater(() -> Toolkit.getDefaultToolkit().sync());
         }).start();
     }
 
@@ -282,8 +317,13 @@ class GamePanel extends JPanel {
         // Clear all sprites and rebuild the static + player + coin + exit set
         sprites.clear();
 
-        // Walls first (drawn behind everything)
-        sprites.add(new WallSprite(tileGrid, new Color(0x2a, 0x2a, 0x4a)));
+        // Background + walls are drawn once into mapLayer (behind everything)
+        WallSprite walls = new WallSprite(tileGrid, new Color(0x2a, 0x2a, 0x4a));
+        mapLayer = new BufferedImage(MAP_W, MAP_H, BufferedImage.TYPE_INT_RGB);
+        Graphics2D mg = mapLayer.createGraphics();
+        drawMapBackground(mg, MAP_W, MAP_H);
+        walls.draw(mg, 0, 0, MAP_W, MAP_H);
+        mg.dispose();
 
         // Player centered in the configured start cell, full health
         int[] start = levelConfig.getPlayerStart();
@@ -317,6 +357,7 @@ class GamePanel extends JPanel {
         hazardSpawnCounter = levelConfig.getHazardSpawnInterval() - FIRST_HAZARD_DELAY;
         hitCooldown = 0;
         hudCoinSpin = 0;
+        fullRepaintNeeded = true;
         skipLevelRequested = false;
         firstEnemySpawned = false;
     }
@@ -492,34 +533,185 @@ class GamePanel extends JPanel {
 
         int w = getWidth();
         int h = getHeight();
+        // The part of the screen being redrawn (often just a small area)
+        Rectangle clip = g2d.getClipBounds();
+        if (clip == null) {
+            clip = new Rectangle(0, 0, w, h);
+        }
+
         if (state == GameState.TITLE) {
+            menuAnim = null;
             drawTitleScreen(g2d, w, h);
+            menuPainted = true;
         } else if (state == GameState.INSTRUCTIONS) {
+            menuAnim = null;
             drawInstructionsScreen(g2d, w, h);
+            menuPainted = true;
         } else if (state == GameState.PLAYING) {
             // Reserved header strip for the HUD (map is offset below it)
-            g2d.setColor(new Color(0x0a, 0x0a, 0x14));
-            g2d.fillRect(0, 0, w, HEADER);
-            g2d.setColor(new Color(0x33, 0x33, 0x55));
-            g2d.drawLine(0, HEADER, w, HEADER);
+            boolean headerVisible = clip.y <= HEADER;
+            if (headerVisible) {
+                g2d.setColor(new Color(0x0a, 0x0a, 0x14));
+                g2d.fillRect(0, 0, w, HEADER);
+                g2d.setColor(new Color(0x33, 0x33, 0x55));
+                g2d.drawLine(0, HEADER, w, HEADER);
+            }
 
             // Render the map in the original 800x600 space, shifted down
             g2d.translate(0, HEADER);
-            drawMapBackground(g2d, MAP_W, MAP_H);
+            g2d.drawImage(mapLayer, 0, 0, null); // pre-drawn background + walls
+            Rectangle mapClip = new Rectangle(clip.x, clip.y - HEADER, clip.width, clip.height);
             for (Sprite s : sprites) {
-                s.draw(g2d, s.getX(), s.getY(), MAP_W, MAP_H);
+                // Skip sprites outside the area being redrawn
+                Rectangle b = s.getDrawBounds();
+                if (b == null || b.intersects(mapClip)) {
+                    s.draw(g2d, s.getX(), s.getY(), MAP_W, MAP_H);
+                }
             }
             g2d.translate(0, -HEADER);
 
             // HUD panels live in the header strip
-            drawHUD(g2d, w, HEADER);
+            if (headerVisible) {
+                drawHUD(g2d, w, HEADER);
+            }
         } else if (state == GameState.GAME_OVER) {
             // GAME_OVER: themed end screen (draws its own background)
+            menuAnim = null;
             drawGameOverScreen(g2d, w, h);
+            menuPainted = true;
         } else if (state == GameState.YOU_WON) {
             // YOU_WON: themed end screen (draws its own background)
+            menuAnim = null;
             drawWinScreen(g2d, w, h);
+            menuPainted = true;
         }
+    }
+
+    /**
+     * Redraws only what changed since the last frame. The whole window is
+     * redrawn only when the screen or level changes. During play, just the
+     * areas around sprites (where they were and where they are now) and the
+     * HUD (when its numbers change) are redrawn. On menus, just the animated
+     * icons and prompt are redrawn.
+     */
+    private void refreshScreen() {
+        List<Rectangle> areas = changedAreas();
+        if (areas == null) {
+            repaint(); // redraw the whole window
+            return;
+        }
+        for (Rectangle r : areas) {
+            paintImmediately(r); // redraw just this area, right now
+        }
+    }
+
+    /**
+     * Returns the areas of the screen that changed since the last frame, or
+     * null if the whole window should be redrawn.
+     */
+    private List<Rectangle> changedAreas() {
+        boolean full = fullRepaintNeeded || state != lastPaintedState
+            || (state != GameState.PLAYING && !menuPainted);
+        if (state != lastPaintedState) {
+            menuAnim = null; // recorded again when the new screen is drawn
+            menuPainted = false;
+        }
+        fullRepaintNeeded = false;
+        lastPaintedState = state;
+
+        if (state != GameState.PLAYING) {
+            if (full) {
+                return null;
+            }
+            List<Rectangle> areas = new ArrayList<>();
+            if (menuAnim != null) {
+                areas.add(menuAnim); // a screen with no animation needs nothing
+            }
+            return areas;
+        }
+
+        // Work out which areas of the map changed
+        List<Rectangle> dirty = new ArrayList<>();
+        Map<Sprite, Rectangle> now = new IdentityHashMap<>();
+        for (Sprite s : sprites) {
+            Rectangle r = s.getDrawBounds();
+            if (r == null) {
+                full = true; // unknown size: just redraw everything
+                continue;
+            }
+            now.put(s, r);
+            Rectangle old = lastBounds.get(s);
+            Rectangle area = (old == null || old.isEmpty()) ? r : (r.isEmpty() ? old : old.union(r));
+            if (!area.isEmpty()) {
+                dirty.add(new Rectangle(area.x, area.y + HEADER, area.width, area.height));
+            }
+        }
+        // Sprites that were removed: clear where they were
+        for (Map.Entry<Sprite, Rectangle> e : lastBounds.entrySet()) {
+            Rectangle old = e.getValue();
+            if (!now.containsKey(e.getKey()) && !old.isEmpty()) {
+                dirty.add(new Rectangle(old.x, old.y + HEADER, old.width, old.height));
+            }
+        }
+        lastBounds = now;
+
+        String hud = player.getHealth() + "," + coinsCollected + "," + totalCoins
+            + "," + hudCoinSpin + "," + currentLevel;
+        if (!hud.equals(lastHud)) {
+            lastHud = hud;
+            dirty.add(new Rectangle(0, 0, getWidth(), HEADER + 1));
+        }
+
+        if (full) {
+            return null;
+        }
+
+        // Join areas that touch, so each spot is only redrawn once
+        Rectangle screen = new Rectangle(0, 0, getWidth(), getHeight());
+        boolean merged = true;
+        while (merged) {
+            merged = false;
+            for (int i = 0; i < dirty.size() && !merged; i++) {
+                Rectangle a = dirty.get(i);
+                Rectangle grown = new Rectangle(a.x - 4, a.y - 4, a.width + 8, a.height + 8);
+                for (int j = i + 1; j < dirty.size(); j++) {
+                    if (grown.intersects(dirty.get(j))) {
+                        dirty.set(i, a.union(dirty.get(j)));
+                        dirty.remove(j);
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        long area = 0;
+        for (Rectangle r : dirty) {
+            area += (long) r.width * r.height;
+        }
+        if (area > (long) screen.width * screen.height / 2) {
+            return null; // most of the screen changed anyway
+        }
+        List<Rectangle> areas = new ArrayList<>();
+        for (Rectangle r : dirty) {
+            Rectangle onScreen = r.intersection(screen);
+            if (!onScreen.isEmpty()) {
+                areas.add(onScreen);
+            }
+        }
+        return areas;
+    }
+
+    // Records an animated area of a menu screen so only it gets redrawn
+    private void markAnimated(Rectangle r) {
+        menuAnim = (menuAnim == null) ? r : menuAnim.union(r);
+    }
+
+    // Marks a line of centered text (like a pulsing prompt) as animated
+    private void markAnimatedText(String text, int centerX, int y, FontMetrics fm) {
+        int sw = fm.stringWidth(text);
+        markAnimated(new Rectangle(centerX - sw / 2 - 3, y - fm.getAscent() - 3,
+                                   sw + 6, fm.getAscent() + fm.getDescent() + 6));
     }
 
     /**
@@ -574,6 +766,7 @@ class GamePanel extends JPanel {
         fm = g.getFontMetrics();
         y += 60;
         drawCentered(g, "Press Enter to Start", centerX, y, fm);
+        markAnimatedText("Press Enter to Start", centerX, y, fm);
 
         // --- Instructions prompt: "Press [I] for Instructions" with I on a key cap ---
         y += 40;
@@ -707,6 +900,19 @@ class GamePanel extends JPanel {
      * Shared by every screen for visual consistency.
      */
     private void drawBackground(Graphics2D g, int width, int height) {
+        // Drawn once into an image, then just copied (it never changes)
+        if (menuBackground == null || menuBackground.getWidth() != width
+                || menuBackground.getHeight() != height) {
+            menuBackground = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            Graphics2D bg = menuBackground.createGraphics();
+            renderBackground(bg, width, height);
+            bg.dispose();
+        }
+        g.drawImage(menuBackground, 0, 0, null);
+    }
+
+    // Draws the background itself (used once, to fill menuBackground)
+    private void renderBackground(Graphics2D g, int width, int height) {
         // Vertical gradient: deep night → dark navy
         g.setPaint(new GradientPaint(
             0, 0, new Color(0x0a, 0x0a, 0x14),
@@ -767,6 +973,9 @@ class GamePanel extends JPanel {
     private void drawSpriteIcons(Graphics2D g, int centerX, int y, double scale) {
         int spacing = (int) (64 * scale); // wide enough for the knight's lance to clear the scorpion
         int startX = centerX - (spacing * 3) / 2;
+        int margin = (int) (60 * scale); // room for the lance, glow, and mine spikes
+        markAnimated(new Rectangle(startX - margin, y - (int) (50 * scale),
+                                   spacing * 3 + margin * 2, (int) (100 * scale)));
 
         // Player: the knight, walking in place, facing right toward the scorpion
         PlayerSprite.drawIcon(g, startX, y, (int) (34 * scale), false);
@@ -795,12 +1004,12 @@ class GamePanel extends JPanel {
         int margin = (height - panelH) / 2;
 
         // Pre-measure text to size the panels
-        g.setFont(new Font("Arial", Font.BOLD, 14));
+        g.setFont(HUD_HP_FONT);
         FontMetrics fm = g.getFontMetrics();
         String hpText = player.getHealth() + " / " + player.getMaxHealth();
         int hpTextW = fm.stringWidth(hpText);
 
-        g.setFont(new Font("Arial", Font.BOLD, 16));
+        g.setFont(HUD_COIN_FONT);
         fm = g.getFontMetrics();
         String coinText = "Coins: " + coinsCollected + "/" + totalCoins;
         int iconSize = 16;
@@ -840,7 +1049,7 @@ class GamePanel extends JPanel {
         g.drawRoundRect(barX, barY, barWidth - 1, barHeight - 1, 6, 6);
 
         // --- HP text (cyan) ---
-        g.setFont(new Font("Arial", Font.BOLD, 14));
+        g.setFont(HUD_HP_FONT);
         fm = g.getFontMetrics();
         g.setColor(new Color(0x66, 0xCC, 0xFF));
         int hpTextX = barX + barWidth + 10;
@@ -858,7 +1067,7 @@ class GamePanel extends JPanel {
         CoinSprite.drawIcon(g, iconX + iconSize / 2.0, iconCenterY, iconSize, spin, false);
 
         // Coin text (gold)
-        g.setFont(new Font("Arial", Font.BOLD, 16));
+        g.setFont(HUD_COIN_FONT);
         fm = g.getFontMetrics();
         g.setColor(new Color(255, 215, 0));
         g.drawString(coinText, iconX + iconSize + 6, iconCenterY + fm.getAscent() / 2 - 2);
@@ -886,15 +1095,15 @@ class GamePanel extends JPanel {
         String levelText = "LEVEL " + (currentLevel + 1) + " / " + Levels.COUNT;
         String name = levelConfig.getLevelName();
 
-        Font levelFont = new Font("Arial", Font.BOLD, 11);
+        Font levelFont = HUD_LEVEL_FONT;
         FontMetrics levelFm = g.getFontMetrics(levelFont);
 
         // Start at 18pt and shrink until the name fits
         int nameSize = 18;
-        Font nameFont = new Font("Arial", Font.BOLD, nameSize);
+        Font nameFont = HUD_NAME_FONTS[nameSize];
         while (g.getFontMetrics(nameFont).stringWidth(name) > maxW && nameSize > 10) {
             nameSize--;
-            nameFont = new Font("Arial", Font.BOLD, nameSize);
+            nameFont = HUD_NAME_FONTS[nameSize];
         }
         FontMetrics nameFm = g.getFontMetrics(nameFont);
 
@@ -970,6 +1179,7 @@ class GamePanel extends JPanel {
         fm = g.getFontMetrics();
         y += 55;
         drawCentered(g, "Press Enter to return to title", centerX, y, fm);
+        markAnimatedText("Press Enter to return to title", centerX, y, fm);
     }
 
     /**
@@ -1014,6 +1224,7 @@ class GamePanel extends JPanel {
         fm = g.getFontMetrics();
         y += 55;
         drawCentered(g, "Press Enter to return to title", centerX, y, fm);
+        markAnimatedText("Press Enter to return to title", centerX, y, fm);
     }
 
 }

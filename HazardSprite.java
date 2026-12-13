@@ -4,6 +4,7 @@ import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.RadialGradientPaint;
 import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.util.Set;
 
 /**
@@ -52,8 +53,7 @@ public class HazardSprite implements Sprite {
     public void draw(Graphics2D g, double x, double y, int frameW, int frameH) {
         if (state == State.EXPLODED) return; // spikes will be drawn instead
 
-        double p = Math.min(1.0, (double) framesAlive / BLINK_FRAMES); // 0 → 1 as it arms
-        drawMine(g, this.x + size / 2.0, this.y + size / 2.0, size, p, framesAlive, true);
+        drawMine(g, this.x + size / 2.0, this.y + size / 2.0, size, framesAlive, true);
     }
 
     /**
@@ -68,26 +68,56 @@ public class HazardSprite implements Sprite {
         // ~16ms per game frame; loop the countdown with a short pause after it
         int loop = BLINK_FRAMES + 20;
         int frame = (int) (System.currentTimeMillis() / 16 % loop);
-        double p = Math.min(1.0, (double) frame / BLINK_FRAMES);
-        drawMine(g, cx, cy, size, p, frame, false);
+        drawMine(g, cx, cy, size, frame, false);
     }
 
+    // Mine images, one per size/frame/ring, drawn once and reused
+    private static final java.util.Map<Long, BufferedImage> MINE_CACHE = new java.util.HashMap<>();
+
     /**
-     * Draws the mine centered at (cx, cy).
+     * Draws the mine centered at (cx, cy) as it looks the given number of
+     * frames after it spawned. Each look is drawn once into an image and
+     * reused, because the glow and smooth edges are slow to draw.
      *
-     * @param p     arming progress, 0 (just spawned) to 1 (about to explode)
-     * @param frame frames since it spawned (drives the blinking and shaking)
+     * @param frame frames since it spawned (drives the arming, blinking, and shaking)
      * @param ring  whether to draw the red warning ring on the floor
      */
-    private static void drawMine(Graphics2D g, double cx, double cy, int size,
-                                 double p, int frame, boolean ring) {
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-
+    private static void drawMine(Graphics2D g, double cx, double cy, int size, int frame, boolean ring) {
+        double p = Math.min(1.0, (double) frame / BLINK_FRAMES); // 0 → 1 as it arms
         // Shake in the last 30% of the countdown
         if (p > 0.7) {
             cx += (frame % 2 == 0) ? 1 : -1;
         }
+        long key = ((long) size << 20) | ((long) frame << 1) | (ring ? 1 : 0);
+        BufferedImage img = MINE_CACHE.get(key);
+        if (img == null) {
+            int r = imageRadius(size);
+            img = new BufferedImage(r * 2, r * 2, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D gi = img.createGraphics();
+            drawMineShape(gi, r, r, size, p, frame, ring);
+            gi.dispose();
+            MINE_CACHE.put(key, img);
+        }
+        int r = img.getWidth() / 2;
+        g.drawImage(img, (int) Math.round(cx) - r, (int) Math.round(cy) - r, null);
+    }
+
+    // Half the side of a mine image: room for the widest warning ring
+    private static int imageRadius(int size) {
+        return (int) Math.ceil(size * 1.3) + 3;
+    }
+
+    /**
+     * Draws the mine itself centered at (cx, cy).
+     *
+     * @param p     arming progress, 0 (just spawned) to 1 (about to explode)
+     * @param frame frames since it spawned (drives the blinking)
+     * @param ring  whether to draw the red warning ring on the floor
+     */
+    private static void drawMineShape(Graphics2D g, double cx, double cy, int size,
+                                      double p, int frame, boolean ring) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
         // Warning ring on the floor, closing in as the explosion gets near
         if (ring) {
@@ -163,6 +193,14 @@ public class HazardSprite implements Sprite {
             (int) (a.getRed() + (b.getRed() - a.getRed()) * t),
             (int) (a.getGreen() + (b.getGreen() - a.getGreen()) * t),
             (int) (a.getBlue() + (b.getBlue() - a.getBlue()) * t));
+    }
+
+    @Override
+    public java.awt.Rectangle getDrawBounds() {
+        int r = imageRadius(size) + 2; // +1 for the shake, +1 for rounding
+        int cx = (int) Math.round(x + size / 2.0);
+        int cy = (int) Math.round(y + size / 2.0);
+        return new java.awt.Rectangle(cx - r, cy - r, r * 2, r * 2);
     }
 
     @Override

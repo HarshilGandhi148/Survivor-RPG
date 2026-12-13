@@ -30,6 +30,7 @@ public class EnemySprite implements Sprite {
     private int framesAlive;
     private final int speed;
     private final TileGrid tileGrid;
+    private final boolean[][] pathGrid; // A* map, copied once (walls never change)
     private final PlayerSprite target;
     private int stunFrames; // frames left frozen after hitting the player
 
@@ -68,6 +69,7 @@ public class EnemySprite implements Sprite {
         this.framesAlive = 0;
         this.speed = speed;
         this.tileGrid = tileGrid;
+        this.pathGrid = tileGrid.getGrid();
         this.target = target;
 
         this.frames = walkFrames();
@@ -163,6 +165,14 @@ public class EnemySprite implements Sprite {
     }
 
     @Override
+    public java.awt.Rectangle getDrawBounds() {
+        if (frames == null) {
+            return new java.awt.Rectangle((int) this.x - 1, (int) this.y - 1, width + 2, height + 2);
+        }
+        return frames.drawnBounds(this.x, this.y, width, height, facingLeft);
+    }
+
+    @Override
     public double getX() {
         return x;
     }
@@ -205,7 +215,7 @@ public class EnemySprite implements Sprite {
         int playerRow = (int) (playerCY / tileSize);
 
         // Query A* for the next step along the shortest path
-        int[] next = AStar.nextStep(tileGrid.getGrid(), enemyCol, enemyRow, playerCol, playerRow);
+        int[] next = AStar.nextStep(pathGrid, enemyCol, enemyRow, playerCol, playerRow);
 
         // Determine the pixel-level movement target
         double moveTargetX, moveTargetY;

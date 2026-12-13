@@ -29,6 +29,8 @@ public class SpriteFrames {
 
     private final BufferedImage[] frames;
     private final Rectangle body; // body box in image pixels (same for every frame)
+    // Frames already resized for a hitbox size (see scaled())
+    private final java.util.Map<Long, BufferedImage> scaledCache = new java.util.HashMap<>();
 
     private SpriteFrames(BufferedImage[] frames, Rectangle body) {
         this.frames = frames;
@@ -143,18 +145,59 @@ public class SpriteFrames {
      * @param flip mirror horizontally (around the hitbox center), e.g. when facing left
      */
     public void draw(Graphics2D g, int i, double x, double y, int w, int h, boolean flip) {
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                            RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g2.translate(x, y);
-        if (flip) {
-            // Mirror around the hitbox so the body stays in the same place
-            g2.translate(w, 0);
-            g2.scale(-1, 1);
+        BufferedImage img = scaled(i, w, h, flip);
+        g.drawImage(img, (int) Math.round(originX(x, w, img.getWidth(), flip)),
+                    (int) Math.round(originY(y, h)), null);
+    }
+
+    /**
+     * Returns the screen area frame images cover when drawn on the hitbox
+     * (x, y, w, h), so the game knows which part of the screen to redraw.
+     */
+    public Rectangle drawnBounds(double x, double y, int w, int h, boolean flip) {
+        BufferedImage img = scaled(0, w, h, flip);
+        int ox = (int) Math.round(originX(x, w, img.getWidth(), flip));
+        int oy = (int) Math.round(originY(y, h));
+        return new Rectangle(ox - 1, oy - 1, img.getWidth() + 2, img.getHeight() + 2);
+    }
+
+    // Left edge of the drawn image, so the body box lands on the hitbox
+    private double originX(double x, int w, int imgW, boolean flip) {
+        double sx = w / (double) body.width;
+        return flip ? x + w + sx * body.x - imgW : x - sx * body.x;
+    }
+
+    // Top edge of the drawn image
+    private double originY(double y, int h) {
+        return y - (h / (double) body.height) * body.y;
+    }
+
+    /**
+     * Returns frame i resized for a w x h hitbox (and mirrored if flip).
+     * Resizing is slow, so each size is made once and then reused; after
+     * that, drawing a frame is a plain image copy.
+     */
+    private BufferedImage scaled(int i, int w, int h, boolean flip) {
+        long key = ((long) w << 40) | ((long) h << 20) | ((long) i << 1) | (flip ? 1 : 0);
+        BufferedImage img = scaledCache.get(key);
+        if (img == null) {
+            double sx = w / (double) body.width;
+            double sy = h / (double) body.height;
+            int iw = Math.max(1, (int) Math.ceil(frames[i].getWidth() * sx));
+            int ih = Math.max(1, (int) Math.ceil(frames[i].getHeight() * sy));
+            img = new BufferedImage(iw, ih, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g2 = img.createGraphics();
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                                RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            if (flip) {
+                g2.translate(iw, 0);
+                g2.scale(-1, 1);
+            }
+            g2.scale(sx, sy);
+            g2.drawImage(frames[i], 0, 0, null);
+            g2.dispose();
+            scaledCache.put(key, img);
         }
-        g2.scale(w / (double) body.width, h / (double) body.height);
-        g2.translate(-body.x, -body.y);
-        g2.drawImage(frames[i], 0, 0, null);
-        g2.dispose();
+        return img;
     }
 }

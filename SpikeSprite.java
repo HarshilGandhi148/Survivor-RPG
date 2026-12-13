@@ -12,6 +12,8 @@ import java.util.Set;
  */
 
 public class SpikeSprite implements Sprite {
+    private static final Color OUTER = new Color(255, 60, 0);
+    private static final Color INNER = new Color(255, 200, 100);
     private static final int MAX_LIFETIME = 120; // ~2 seconds at 60fps (spikes are slower, so they live a bit longer)
 
     private double x;
@@ -71,14 +73,19 @@ public class SpikeSprite implements Sprite {
         // Outer diamond (red-orange)
         int[] ox = {cx, cx + half, cx, cx - half};
         int[] oy = {cy - half, cy, cy + half, cy};
-        g.setColor(new Color(255, 60, 0));
+        g.setColor(OUTER);
         g.fillPolygon(ox, oy, 4);
 
         // Inner diamond (bright highlight)
         int[] ix = {cx, cx + inner, cx, cx - inner};
         int[] iy = {cy - inner, cy, cy + inner, cy};
-        g.setColor(new Color(255, 200, 100));
+        g.setColor(INNER);
         g.fillPolygon(ix, iy, 4);
+    }
+
+    @Override
+    public java.awt.Rectangle getDrawBounds() {
+        return new java.awt.Rectangle((int) Math.floor(x) - 1, (int) Math.floor(y) - 1, size + 3, size + 3);
     }
 
     @Override
